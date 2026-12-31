@@ -1,0 +1,964 @@
+-- topG-giga-burst-timer-400: buff uptime warnings + burst combo timing, for any skills.
+-- All times are in milliseconds (GetGameTimeMilliseconds).
+--
+-- Timing model: a combo has one IMPACT moment. Every "auto" step is pressed at
+-- impact - (its own cast-to-hit delay), so different skills land together.
+-- In a group the leader shares the impact moment and everyone counts back from it.
+
+-- `name` is internal (control and event names); `addon` must match the folder and manifest.
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.2.0" }
+local DK = DKPerfect
+local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
+local floor, max, min, abs = math.floor, math.max, math.min, math.abs
+
+local FIRST_SLOT, LAST_SLOT = 3, 8
+local GCD = 1000
+local BARS = { HOTBAR_CATEGORY_PRIMARY, HOTBAR_CATEGORY_BACKUP }
+DK.MAX_BUFFS, DK.MAX_STEPS = 8, 8
+local TEXT_ROWS = DK.MAX_STEPS + 1
+
+DK.defaults = {
+    uptime = true,
+    burst = true,
+    combatOnly = true,
+    sound = false,
+    flashHz = 8,          -- on/off cycles per second
+    leadMs = 250,         -- burst icons start flashing this long before the ideal press (reaction time)
+    iconSize = 130,
+    warnX = 0, warnY = -190,
+    popX = 0, popY = -370,
+    textMs = 2500,        -- how long the +/- text stays after the last press or hit
+    autoLearn = true,
+    charSetup = {},       -- character id -> setup number
+    -- group
+    joinCalls = true,
+    announce = "first",   -- first | second | key
+    leadIn = 2500,        -- head start when the burst is called with the key
+    beacon = true,
+    crewAccept = true,    -- the burst leader may send me a setup
+    crew = {},            -- as leader: @name -> planned setup
+}
+
+---------------------------------------------------------------------------
+-- Setups
+---------------------------------------------------------------------------
+function DK.NewBuff(name, warnMs)
+    return { name = name or "", on = true, warnMs = warnMs or 3000, manual = 0, known = false }
+end
+
+-- hit: cast -> damage. mode "auto" lines up with the impact, "fixed" is pressed at `at` ms.
+function DK.NewStep(name, hit, mode, at)
+    return { name = name or "", hit = hit or 0, mode = mode or "auto", at = at or 0, lead = 0, count = 1 }
+end
+
+function DK.NewSetup(name)
+    local s = { name = name, buffs = {}, steps = {}, target = 1, samples = {} }
+    for i = 1, DK.MAX_BUFFS do s.buffs[i] = DK.NewBuff() end
+    for i = 1, DK.MAX_STEPS do s.steps[i] = DK.NewStep() end
+    return s
+end
+
+-- The Dragonknight setup, taking over everything that was changed in version 1.
+local function FirstSetup(sv)
+    local s = DK.NewSetup("DK Burst")
+    local n = sv.names or {}
+    local function Known(role, default)
+        if sv.knownTimer and sv.knownTimer[role] ~= nil then return sv.knownTimer[role] end
+        return default
+    end
+    for i, b in ipairs({ { "cloak", "Quick Cloak", true }, { "vigor", "Echoing Vigor", true },
+                         { "heal", "Healing Burst", false }, { "sof", "Soul of Flame", true } }) do
+        local role = b[1]
+        local buff = DK.NewBuff(n[role] or b[2], role == "sof" and (sv.sofWarnMs or 0) or sv.warnMs or 3000)
+        if sv.buffOn and sv.buffOn[role] == false then buff.on = false end
+        buff.manual = sv.manualSec and sv.manualSec[role] or 0
+        buff.known = Known(role, b[3])
+        s.buffs[i] = buff
+    end
+    s.steps[1] = DK.NewStep(n.inc or "Incinerate", 5000)
+    s.steps[2] = DK.NewStep(n.sof or "Soul of Flame", 4000)
+    s.steps[3] = DK.NewStep(n.cont or "Contingency", 0, "fixed", sv.contPress or 2000)
+    s.steps[4] = DK.NewStep(n.ult or "Colossus", 1000)
+    s.steps[4].lead = sv.ultLead or 100     -- applies Major Vulnerability, so it lands first
+    s.steps[5] = DK.NewStep(n.blades or "Whirling Blades", 0)
+    s.steps[5].count = sv.bladeCount or 4
+    local old = sv.samples or {}
+    for role, i in pairs({ inc = 1, sof = 2, ult = 4 }) do
+        if old[role] and #old[role] > 0 then s.samples[zo_strlower(s.steps[i].name)] = old[role] end
+    end
+    return s
+end
+
+function DK.SetupIndex()
+    local i = DK.sv.charSetup[GetCurrentCharacterId()] or 1
+    return DK.sv.setups[i] and i or 1
+end
+
+local setup             -- the active setup
+function DK.Setup() return setup end
+
+function DK.UseSetup(index)
+    DK.sv.charSetup[GetCurrentCharacterId()] = index
+    DK.Reload()
+end
+
+local function Now() return GetGameTimeMilliseconds() end
+local function Msg(s) d("|c28D75A[topG|r|cFFC832-400]|r " .. s) end
+DK.Msg = Msg
+
+---------------------------------------------------------------------------
+-- Finding skills on the bars
+---------------------------------------------------------------------------
+local patterns = {}     -- configured name -> list of lower-case fragments
+local loc = {}          -- configured name -> { slot, cat, name, icon, other }
+
+local function Clean(name)
+    if not name or name == "" then return "" end
+    return zo_strlower(zo_strformat("<<1>>", name))
+end
+
+local function PatternOf(name)
+    local list = patterns[name]
+    if not list then
+        list = {}
+        for part in name:gmatch("[^,]+") do
+            part = zo_strlower((part:gsub("^%s+", ""):gsub("%s+$", "")))
+            if part ~= "" then list[#list + 1] = part end
+        end
+        patterns[name] = list
+    end
+    return list
+end
+
+local function Matches(cleanName, name)
+    if cleanName == "" or not name or name == "" then return false end
+    for _, p in ipairs(PatternOf(name)) do
+        if cleanName:find(p, 1, true) then return true end
+    end
+    return false
+end
+
+local function Locate(name)
+    local first
+    if name == "" then return nil end
+    for _, cat in ipairs(BARS) do
+        for slot = FIRST_SLOT, LAST_SLOT do
+            local raw = GetSlotName(slot, cat)
+            if Matches(Clean(raw), name) then
+                local e = { slot = slot, cat = cat, name = zo_strformat("<<1>>", raw), icon = GetSlotTexture(slot, cat) }
+                -- A skill can be on both bars: keep both positions.
+                if first then first.other = e else first = e end
+            end
+        end
+    end
+    return first
+end
+
+local damageNames = {}  -- raw combat log name -> list of step numbers
+
+function DK.Rescan()
+    loc, damageNames = {}, {}
+    for _, b in ipairs(setup.buffs) do if b.name ~= "" then loc[b.name] = Locate(b.name) end end
+    for _, s in ipairs(setup.steps) do if s.name ~= "" then loc[s.name] = Locate(s.name) end end
+end
+
+-- Names of everything on both bars, for the settings menu.
+function DK.SlottedNames()
+    local out = {}
+    for _, cat in ipairs(BARS) do
+        for slot = FIRST_SLOT, LAST_SLOT do
+            local raw = GetSlotName(slot, cat)
+            if raw and raw ~= "" then out[#out + 1] = zo_strformat("<<1>>", raw) end
+        end
+    end
+    return out
+end
+
+function DK.Loc(name) return loc[name] end
+
+-- Position of a skill, preferring the bar that is active right now.
+local function Where(name)
+    local l = loc[name]
+    if l and l.other and l.cat ~= GetActiveHotbarCategory() and l.other.cat == GetActiveHotbarCategory() then
+        return l.other
+    end
+    return l
+end
+
+---------------------------------------------------------------------------
+-- UI
+---------------------------------------------------------------------------
+local ui = { warn = {}, glow = {}, rows = {} }
+DK.ui = ui
+
+local function Font(size) return "$(BOLD_FONT)|" .. size .. "|thick-outline" end
+
+local function AddToHud(control)
+    local fragment = ZO_HUDFadeSceneFragment:New(control, 0, 0)
+    HUD_SCENE:AddFragment(fragment)
+    HUD_UI_SCENE:AddFragment(fragment)
+end
+
+local function NewWindow(suffix, w, h, xKey, yKey)
+    local t = WM:CreateTopLevelWindow(DK.name .. suffix)
+    t:SetDimensions(w, h)
+    t:SetAnchor(CENTER, GuiRoot, CENTER, DK.sv[xKey], DK.sv[yKey])
+    t:SetClampedToScreen(true)
+    t:SetMouseEnabled(false)
+    t:SetDrawTier(DT_HIGH)
+    t:SetHandler("OnMoveStop", function(self)
+        local cx, cy = self:GetCenter()
+        local gx, gy = GuiRoot:GetCenter()
+        DK.sv[xKey], DK.sv[yKey] = floor(cx - gx + 0.5), floor(cy - gy + 0.5)
+        self:ClearAnchors()
+        self:SetAnchor(CENTER, GuiRoot, CENTER, DK.sv[xKey], DK.sv[yKey])
+    end)
+    local bg = WM:CreateControl(nil, t, CT_BACKDROP)
+    bg:SetAnchorFill(t)
+    bg:SetCenterColor(0, 0, 0, 0.5)
+    bg:SetEdgeColor(1, 0.5, 0, 1)
+    bg:SetEdgeTexture("", 1, 1, 2)
+    bg:SetHidden(true)
+    t.moveBg = bg
+    AddToHud(t)
+    return t
+end
+
+local function NewLabel(parent, size, w, h, align)
+    local l = WM:CreateControl(nil, parent, CT_LABEL)
+    l:SetFont(Font(size))
+    l:SetDimensions(w, h)
+    l:SetHorizontalAlignment(align or TEXT_ALIGN_CENTER)
+    l:SetVerticalAlignment(TEXT_ALIGN_CENTER)
+    return l
+end
+
+local function BuildUI()
+    ui.warnWin = NewWindow("Warn", 560, 230, "warnX", "warnY")
+    for i = 1, DK.MAX_BUFFS do
+        local c = WM:CreateControl(nil, ui.warnWin, CT_CONTROL)
+        c:SetDimensions(100, 100)
+        local border = WM:CreateControl(nil, c, CT_BACKDROP)
+        border:SetAnchor(TOPLEFT, c, TOPLEFT, -6, -6)
+        border:SetAnchor(BOTTOMRIGHT, c, BOTTOMRIGHT, 6, 6)
+        border:SetEdgeTexture("", 1, 1, 6)
+        local icon = WM:CreateControl(nil, c, CT_TEXTURE)
+        icon:SetAnchorFill(c)
+        icon:SetDrawLevel(2)
+        local key = NewLabel(c, 34, 220, 44)
+        key:SetAnchor(TOP, c, BOTTOM, 0, 8)
+        c.border, c.icon, c.key = border, icon, key
+        c:SetHidden(true)
+        ui.warn[i] = c
+    end
+
+    -- Flash overlays live in their own window so they never fight with the bar itself.
+    ui.glowWin = WM:CreateTopLevelWindow(DK.name .. "Glow")
+    ui.glowWin:SetAnchorFill(GuiRoot)
+    ui.glowWin:SetMouseEnabled(false)
+    ui.glowWin:SetDrawTier(DT_HIGH)
+    AddToHud(ui.glowWin)
+
+    -- Small and at the right screen edge until it is moved by hand.
+    if not DK.sv.deltaX then
+        DK.sv.deltaX, DK.sv.deltaY = floor(GuiRoot:GetWidth() / 2 - 180), 0
+    end
+    ui.burstWin = NewWindow("Burst", 340, 215, "deltaX", "deltaY")
+    ui.big = NewLabel(ui.burstWin, 26, 330, 32, TEXT_ALIGN_RIGHT)
+    ui.big:SetAnchor(TOPRIGHT, ui.burstWin, TOPRIGHT, -5, 0)
+    for i = 1, TEXT_ROWS do
+        local r = NewLabel(ui.burstWin, 15, 330, 20, TEXT_ALIGN_RIGHT)
+        r:SetAnchor(TOPRIGHT, ui.burstWin, TOPRIGHT, -5, 12 + i * 20)
+        ui.rows[i] = r
+    end
+
+    ui.popWin = NewWindow("Popup", 1100, 130, "popX", "popY")
+    ui.pop = NewLabel(ui.popWin, 72, 1100, 84)
+    ui.pop:SetAnchor(TOP, ui.popWin, TOP, 0, 0)
+    ui.popSub = NewLabel(ui.popWin, 30, 1100, 40)
+    ui.popSub:SetAnchor(TOP, ui.pop, BOTTOM, 0, 0)
+end
+
+---------------------------------------------------------------------------
+-- Big popup
+---------------------------------------------------------------------------
+local popup
+function DK.Popup(text, sub, untilMs, color)
+    popup = { ends = untilMs, color = color or { 0.2, 1, 0.35 } }
+    ui.pop:SetText(text)
+    ui.popSub:SetText(sub or "")
+end
+
+local function UpdatePopup(now)
+    if not popup then return end
+    if now >= popup.ends then
+        popup = nil
+        ui.pop:SetText("")
+        ui.popSub:SetText("")
+        return
+    end
+    local c = popup.color
+    if (now % 300) < 170 then ui.pop:SetColor(c[1], c[2], c[3], 1) else ui.pop:SetColor(1, 1, 1, 1) end
+end
+
+---------------------------------------------------------------------------
+-- Flashing the action bar
+---------------------------------------------------------------------------
+local function ButtonControl(slot)
+    local b = ZO_ActionBar_GetButton and ZO_ActionBar_GetButton(slot)
+    return (b and b.slot) or _G["ActionButton" .. slot]
+end
+
+local function GlowFor(control)
+    local g = ui.glow[control]
+    if not g then
+        g = WM:CreateControl(nil, ui.glowWin, CT_BACKDROP)
+        g:SetAnchor(TOPLEFT, control, TOPLEFT, -5, -5)
+        g:SetAnchor(BOTTOMRIGHT, control, BOTTOMRIGHT, 5, 5)
+        g:SetEdgeTexture("", 1, 1, 5)
+        g:SetHidden(true)
+        ui.glow[control] = g
+    end
+    return g
+end
+
+local COLOR_WARN  = { 1, 0.1, 0.05 }   -- buff running out: red
+local COLOR_BURST = { 1, 0.9, 0 }      -- burst, get ready: yellow
+local COLOR_NOW   = { 0.1, 1, 0.1 }    -- burst, press now: green
+
+local wanted = {}  -- control -> { color, on }
+
+-- Flash a skill: its own button if its bar is active, otherwise the weapon swap icon.
+local function WantFlash(where, color, on)
+    if not where then return end
+    local control
+    if where.cat == GetActiveHotbarCategory() then
+        control = ButtonControl(where.slot)
+    else
+        control = ZO_ActionBar1WeaponSwap
+    end
+    if control and not control:IsHidden() then
+        wanted[control] = { color = color, on = on }
+    end
+end
+
+local function ApplyFlashes()
+    for control, g in pairs(ui.glow) do
+        if not wanted[control] then g:SetHidden(true) end
+    end
+    for control, w in pairs(wanted) do
+        local g = GlowFor(control)
+        g:SetHidden(not w.on)
+        if w.on then
+            local c = w.color
+            g:SetEdgeColor(c[1], c[2], c[3], 1)
+            g:SetCenterColor(c[1], c[2], c[3], 0.35)
+        end
+    end
+end
+
+local function KeyText(where)
+    local text
+    if ZO_Keybindings_GetHighestPriorityBindingStringFromAction then
+        text = ZO_Keybindings_GetHighestPriorityBindingStringFromAction("ACTION_BUTTON_" .. where.slot)
+    end
+    if not text or text == "" then text = tostring(where.slot - 2) end
+    if where.cat ~= GetActiveHotbarCategory() then
+        return "|cFFCC00SWAP|r + " .. text
+    end
+    return text
+end
+
+---------------------------------------------------------------------------
+-- Hit delays (configured, then measured)
+---------------------------------------------------------------------------
+function DK.HitDelay(step)
+    local s = setup.samples[zo_strlower(step.name)]
+    if DK.sv.autoLearn and s and #s >= 3 then
+        local copy = {}
+        for i, v in ipairs(s) do copy[i] = v end
+        table.sort(copy)
+        return copy[floor((#copy + 1) / 2)], true
+    end
+    return step.hit, false, s and #s or 0
+end
+
+local function Learn(step, delay)
+    local key = zo_strlower(step.name)
+    local s = setup.samples[key] or {}
+    setup.samples[key] = s
+    s[#s + 1] = delay
+    if #s > 9 then table.remove(s, 1) end
+end
+
+---------------------------------------------------------------------------
+-- Uptime
+---------------------------------------------------------------------------
+local state = {}        -- buff number -> runtime state
+DK.buffState = state
+local combo             -- running combo, or nil
+
+-- Milliseconds left, or nil if this skill has never shown a timer.
+function DK.Remaining(i, now)
+    local b, st, l = setup.buffs[i], state[i], loc[setup.buffs[i].name]
+    if b.manual > 0 then
+        return max(0, (st.castAt or -1e9) + b.manual * 1000 - now)
+    end
+    -- The game's own action bar timer is the most reliable source, on both bars.
+    local r = GetActionSlotEffectTimeRemaining(l.slot, l.cat) or 0
+    if l.other then r = max(r, GetActionSlotEffectTimeRemaining(l.other.slot, l.other.cat) or 0) end
+    if r > 0 then
+        st.slotTimer = true
+        b.known = true
+        return r
+    end
+    if not st.slotTimer and st.fallbackEnd then return max(0, st.fallbackEnd - now) end
+    if b.known then return 0 end
+    return nil
+end
+
+local function SlotAbilityId(slot, cat)
+    local id = GetSlotBoundId(slot, cat)
+    if ACTION_TYPE_CRAFTED_ABILITY and GetSlotType(slot, cat) == ACTION_TYPE_CRAFTED_ABILITY then
+        id = GetAbilityIdForCraftedAbilityId(id)
+    end
+    return id
+end
+
+local function OnBuffCast(i, clean, slot, cat, castAt)
+    local b, st = setup.buffs[i], state[i]
+    st.castAt = castAt
+    st.quietUntil = castAt + 700     -- give the server time to refresh the timer
+    local id = SlotAbilityId(slot, cat)
+    local dur = id and id > 0 and GetAbilityDuration(id) or 0
+    if dur and dur >= 4000 then
+        st.fallbackEnd = castAt + dur
+        b.known = true
+        return
+    end
+    -- Delayed damage skills without a timer: finished when they hit.
+    for _, step in ipairs(setup.steps) do
+        if step.hit >= 2000 and Matches(clean, step.name) then
+            st.fallbackEnd = castAt + DK.HitDelay(step)
+            b.known = true
+            return
+        end
+    end
+end
+
+-- Another fallback: the buff itself on the player.
+local function OnEffectChanged(_, change, _, effectName, _, beginTime, endTime)
+    if change == EFFECT_RESULT_FADED or (endTime - beginTime) < 4 then return end
+    local clean = Clean(effectName)
+    for i, b in ipairs(setup.buffs) do
+        if Matches(clean, b.name) then
+            state[i].fallbackEnd = endTime * 1000
+            b.known = true
+        end
+    end
+end
+
+-- While a skill is still to come in a running combo, the combo decides when to press it.
+local function ComboWaitsFor(name)
+    if not combo then return false end
+    local l = loc[name]
+    if not l then return false end
+    for i, step in ipairs(setup.steps) do
+        if combo.offs[i] and not combo.done[i] then
+            local s = loc[step.name]
+            if s and s.slot == l.slot and s.cat == l.cat then return true end
+        end
+    end
+    return false
+end
+
+local function UpdateUptime(now, flashOn)
+    local shown = {}
+    local testing = DK.testUntil and now < DK.testUntil
+    local allowed = DK.sv.uptime and not IsUnitDead("player")
+        and (IsUnitInCombat("player") or not DK.sv.combatOnly)
+    for i, b in ipairs(setup.buffs) do
+        local st, active = state[i], false
+        if b.on and loc[b.name] then
+            if testing then
+                active = true
+            elseif allowed and now >= (st.quietUntil or 0) then
+                local r = DK.Remaining(i, now)
+                active = r ~= nil and r <= b.warnMs and not ComboWaitsFor(b.name)
+            end
+        end
+        if active then
+            if not st.shownAt then
+                st.shownAt = now
+                if DK.sv.sound then PlaySound(SOUNDS.DUEL_START) end
+            end
+            shown[#shown + 1] = i
+            WantFlash(Where(b.name), COLOR_WARN, flashOn)
+        else
+            st.shownAt = nil
+            ui.warn[i]:SetHidden(true)
+        end
+    end
+
+    local size, gap = DK.sv.iconSize, 40
+    for n, i in ipairs(shown) do
+        local c, where = ui.warn[i], Where(setup.buffs[i].name)
+        -- Pop: starts oversized and snaps to normal size, then keeps pulsing.
+        local age = now - state[i].shownAt
+        local scale = age < 180 and (1.7 - 0.7 * age / 180) or (1 + 0.06 * math.sin(age / 70))
+        c:SetDimensions(size * scale, size * scale)
+        c:ClearAnchors()
+        c:SetAnchor(CENTER, ui.warnWin, CENTER, (n - (#shown + 1) / 2) * (size + gap), -20)
+        c.icon:SetTexture(where.icon)
+        c.border:SetCenterColor(0, 0, 0, 0.6)
+        if flashOn then c.border:SetEdgeColor(1, 0.1, 0.05, 1) else c.border:SetEdgeColor(1, 1, 1, 1) end
+        c.key:SetText(KeyText(where))
+        c:SetHidden(false)
+    end
+end
+
+---------------------------------------------------------------------------
+-- Burst plan
+---------------------------------------------------------------------------
+-- Returns { impact, press = {step -> ms after the first skill}, order = {steps by time} }
+-- or nil if the setup has no usable combo.
+-- `other` is the planned setup of a crew member, whose skills are known by `ref`.
+function DK.Plan(other)
+    local set = other or setup
+    local steps, list = set.steps, {}
+    local function Hit(s) return other and s.hit or (DK.HitDelay(s)) end
+    for i, s in ipairs(steps) do
+        if other and s.ref or not other and s.name ~= "" and loc[s.name] then list[#list + 1] = i end
+    end
+    if #list == 0 then return nil end
+    local first = list[1]
+    local target = first
+    for _, i in ipairs(list) do if i == set.target then target = i end end
+
+    local press = { [first] = 0 }
+    if target ~= first then press[target] = max(GCD, steps[target].at) end
+    local impact = press[target] + Hit(steps[target])
+    for _, i in ipairs(list) do
+        local s = steps[i]
+        if not press[i] then
+            press[i] = s.mode == "fixed" and s.at or (impact - Hit(s) - s.lead)
+        end
+    end
+    table.sort(list, function(a, b)
+        if a == first or b == first then return a == first and b ~= first end
+        if press[a] ~= press[b] then return press[a] < press[b] end
+        return a < b
+    end)
+    for n = 2, #list do press[list[n]] = max(press[list[n]], press[list[n - 1]] + GCD) end
+    return { impact = impact, press = press, order = list, target = target, first = first }
+end
+
+---------------------------------------------------------------------------
+-- Timing text
+---------------------------------------------------------------------------
+local textUntil = 0
+
+local function ColorFor(delta)
+    local a = abs(delta)
+    if a <= 75 then return "33FF33" elseif a <= 200 then return "FFDD00" end
+    return "FF9900"
+end
+
+local function Signed(ms)
+    ms = floor(ms + 0.5)
+    return (ms >= 0 and "+" or "-") .. abs(ms)
+end
+
+local function ClearText()
+    ui.big:SetText("")
+    for _, r in ipairs(ui.rows) do r:SetText("") end
+end
+
+local function StepName(i)
+    local name = setup.steps[i].name
+    return loc[name] and loc[name].name or name
+end
+
+-- "Soul of Flame" -> "SoF", "Incinerate" -> "Inci"
+local function Short(name)
+    if not name:find(" ") then return name:sub(1, 4) end
+    return (name:gsub("(%S)%S*%s*", "%1"))
+end
+
+local function DrawText()
+    local n = 0
+    for _, i in ipairs(combo.textOrder) do
+        n = n + 1
+        ui.rows[n]:SetText(StepName(i) .. "  " .. combo.text[i])
+    end
+    local ref, parts = combo.hits[combo.target] or combo.impact, {}
+    if combo.follow then ref = combo.impact end
+    for _, i in ipairs(combo.order) do
+        if combo.hits[i] and (combo.follow or i ~= combo.target) then
+            local delta = combo.hits[i] - ref
+            parts[#parts + 1] = string.format("%s |c%s%s|r", Short(StepName(i)), ColorFor(delta), Signed(delta))
+        end
+    end
+    if #parts > 0 then ui.rows[n + 1]:SetText("|cBBBBBBLanded:|r " .. table.concat(parts, "  ")) end
+    textUntil = Now() + DK.sv.textMs
+end
+
+local function ShowDelta(i, delta)
+    local t = string.format("|c%s%s|r", ColorFor(delta), Signed(delta))
+    ui.big:SetText(string.format("|c%s%s ms|r", ColorFor(delta), Signed(delta)))
+    if combo.text[i] then
+        combo.text[i] = combo.text[i] .. "  " .. t
+    else
+        combo.text[i] = t
+        combo.textOrder[#combo.textOrder + 1] = i
+    end
+    DrawText()
+end
+
+---------------------------------------------------------------------------
+-- Running a combo
+---------------------------------------------------------------------------
+-- impact: absolute time everything should land. follow: the impact belongs to the group leader.
+local function NewCombo(impact, plan, follow)
+    ClearText()
+    local offs = {}
+    for i, t in pairs(plan.press) do offs[i] = plan.impact - t end
+    combo = {
+        impact = impact, offs = offs, order = plan.order, first = plan.first, target = plan.target,
+        follow = follow, done = {}, reps = {}, casts = {}, hits = {}, numCasts = 0,
+        lastCast = -1e9, text = {}, textOrder = {},
+    }
+    return combo
+end
+
+local function CurrentStep()
+    for _, i in ipairs(combo.order) do
+        if not combo.done[i] then return i end
+    end
+end
+
+-- First possible press (the global cooldown always wins), and the perfect one.
+local function StepTarget(i)
+    local ideal = combo.impact - combo.offs[i]
+    if (combo.reps[i] or 0) > 0 then ideal = combo.lastCast + GCD end
+    return max(ideal, combo.lastCast + GCD), ideal
+end
+
+-- Start of a combo that is called ahead of time (by key or by the group leader).
+function DK.StartCalled(impact, follow)
+    local plan = DK.Plan()
+    if not plan then combo = nil return nil end
+    NewCombo(impact, plan, follow)
+    local now = Now()
+    -- Skills that can no longer land in time are left out.
+    for _, i in ipairs(combo.order) do
+        if impact - combo.offs[i] < now - 300 then combo.done[i] = true end
+    end
+    local i = CurrentStep()
+    return i and StepTarget(i) or now
+end
+
+function DK.MoveImpact(impact)
+    if combo then combo.impact = impact end
+end
+
+function DK.StopCombo()
+    combo = nil
+    ClearText()
+end
+
+function DK.GetCombo() return combo end
+
+local function StepCast(i, castAt)
+    local step = setup.steps[i]
+    local playable, ideal = StepTarget(i)
+    -- Lined-up skills are judged against the perfect moment, the rest against the first possible one.
+    local perfect = step.mode == "auto" and step.count == 1
+    local isStart = combo.numCasts == 0 and not combo.follow and not combo.called
+    if not isStart then ShowDelta(i, castAt - (perfect and ideal or playable)) end
+    combo.casts[i] = combo.casts[i] or castAt
+    combo.reps[i] = (combo.reps[i] or 0) + 1
+    combo.done[i] = combo.reps[i] >= step.count
+    combo.lastCast, combo.lastStep = castAt, i
+    combo.numCasts = combo.numCasts + 1
+    -- The hit target decides when the burst really lands.
+    if i == combo.target and combo.reps[i] == 1 and not combo.follow then
+        combo.impact = castAt + DK.HitDelay(step)
+    end
+    DK.OnLeaderStep(combo)
+end
+
+local function StartCombo(plan, castAt)
+    NewCombo(castAt + plan.impact, plan, false)
+    ui.big:SetText("|cFFC832BURST|r")
+    textUntil = castAt + DK.sv.textMs
+    StepCast(plan.first, castAt)
+end
+
+local function OnBurstCast(clean, castAt)
+    if combo then
+        for _, i in ipairs(combo.order) do
+            if not combo.done[i] and Matches(clean, setup.steps[i].name) then
+                -- Hammering the key inside the same global cooldown is still the same cast.
+                if combo.lastStep == i and castAt - combo.lastCast < GCD - 50 then return end
+                -- A spammable pressed long before its turn is just filler.
+                if setup.steps[i].count > 1 and castAt < StepTarget(i) - 700 then break end
+                StepCast(i, castAt)
+                return
+            end
+        end
+    end
+    local busy = combo and (combo.follow and castAt < combo.impact + 500
+        or Matches(clean, setup.steps[combo.first].name) and castAt - (combo.casts[combo.first] or -1e9) < GCD - 50)
+    if not busy then
+        local plan = DK.Plan()
+        if plan and Matches(clean, setup.steps[plan.first].name) then
+            StartCombo(plan, castAt)
+            return
+        end
+    end
+    if combo then combo.lastCast = max(combo.lastCast, castAt) end
+end
+
+local function UpdateBurst(now, flashOn)
+    if combo then
+        local i = CurrentStep()
+        if i then
+            local t = StepTarget(i)
+            local where = Where(setup.steps[i].name)
+            if not where or now > t + (combo.follow and 700 or 1500) then
+                if where and not combo.follow and combo.numCasts < 2 then
+                    -- The first skill was only cast on its own, or the call was not played.
+                    DK.OnComboAbandoned(combo)
+                    DK.StopCombo()
+                else
+                    combo.done[i] = true
+                end
+            elseif now >= t then
+                WantFlash(where, COLOR_NOW, flashOn)
+            elseif now >= t - DK.sv.leadMs then
+                WantFlash(where, COLOR_BURST, flashOn)
+            elseif where.cat ~= GetActiveHotbarCategory() and now >= t - DK.sv.leadMs - 500 then
+                WantFlash(where, COLOR_BURST, flashOn)   -- early hint to swap bars
+            end
+        elseif now > combo.impact + 1500 then            -- wait until every hit has landed
+            combo = nil
+        end
+    end
+    if textUntil > 0 and now > textUntil then
+        textUntil = 0
+        ClearText()
+    end
+end
+
+local function OnDamage(_, _, isError, abilityName)
+    if not combo or isError or not abilityName or abilityName == "" then return end
+    local list = damageNames[abilityName]
+    if not list then
+        list = {}
+        local clean = Clean(abilityName)
+        for i, s in ipairs(setup.steps) do if Matches(clean, s.name) then list[#list + 1] = i end end
+        damageNames[abilityName] = list
+    end
+    for _, i in ipairs(list) do
+        if combo.casts[i] and not combo.hits[i] then
+            local now, step = Now(), setup.steps[i]
+            local delay = now - combo.casts[i]
+            local measured = step.mode == "auto" or i == combo.target or i == combo.first
+            if delay >= 0 and (not measured or abs(delay - step.hit) <= 900) then
+                if measured then Learn(step, delay) end
+                combo.hits[i] = now
+                DrawText()
+                return
+            end
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- Cast detection
+---------------------------------------------------------------------------
+local lastStart, pending = -1e9, nil
+
+-- A press during the global cooldown is queued and only goes off when it ends.
+local function CastTime(now)
+    if pending and pending <= now then lastStart, pending = pending, nil end
+    local castAt = max(now, lastStart + GCD)
+    if castAt > now then pending = castAt else lastStart = castAt end
+    return castAt
+end
+
+local function OnSlotUsed(_, slot)
+    if slot < FIRST_SLOT or slot > LAST_SLOT then return end
+    local cat = GetActiveHotbarCategory()
+    if cat ~= BARS[1] and cat ~= BARS[2] then return end
+    local castAt = CastTime(Now())
+    local clean = Clean(GetSlotName(slot, cat))
+    for i, b in ipairs(setup.buffs) do
+        if Matches(clean, b.name) then OnBuffCast(i, clean, slot, cat, castAt) end
+    end
+    if DK.sv.burst then OnBurstCast(clean, castAt) end
+end
+
+---------------------------------------------------------------------------
+-- Main loop
+---------------------------------------------------------------------------
+local function OnUpdate()
+    local now = Now()
+    DK.UpdateGroup(now)
+    if DK.moving then return end
+    local flashOn = (now * DK.sv.flashHz / 1000) % 1 < 0.6
+    wanted = {}
+    UpdatePopup(now)
+    local cat = GetActiveHotbarCategory()
+    if cat == BARS[1] or cat == BARS[2] then
+        UpdateUptime(now, flashOn)
+        UpdateBurst(now, flashOn)      -- after uptime, so burst wins on a shared button
+    else                               -- werewolf, siege, volendrung ...
+        for _, c in pairs(ui.warn) do c:SetHidden(true) end
+        combo = nil
+    end
+    ApplyFlashes()
+end
+
+function DK.SetMoving(on)
+    DK.moving = on
+    for _, w in ipairs({ ui.warnWin, ui.burstWin, ui.popWin }) do
+        w:SetMouseEnabled(on)
+        w:SetMovable(on)
+        w.moveBg:SetHidden(not on)
+    end
+    for i, c in ipairs(ui.warn) do
+        local l = loc[setup.buffs[i].name]
+        local show = on and l and i <= 4
+        c:SetHidden(not show)
+        if show then
+            c:SetDimensions(DK.sv.iconSize, DK.sv.iconSize)
+            c:ClearAnchors()
+            c:SetAnchor(CENTER, ui.warnWin, CENTER, (i - 2.5) * (DK.sv.iconSize + 40), -20)
+            c.icon:SetTexture(l.icon)
+            c.key:SetText(KeyText(l))
+        end
+    end
+    wanted = {}
+    ApplyFlashes()
+    combo, popup, textUntil = nil, nil, 0
+    ClearText()
+    ui.pop:SetText(on and "PREPARE BURST" or "")
+    ui.popSub:SetText("")
+    if on then ui.big:SetText("+/- ms") end
+end
+
+---------------------------------------------------------------------------
+-- Commands
+---------------------------------------------------------------------------
+function DK.Test()
+    DK.testUntil = Now() + 4000
+    local plan = DK.Plan()
+    if plan then
+        NewCombo(Now() + 1500 + plan.impact, plan, false)
+        combo.called, combo.practice = true, true
+    end
+    DK.Popup("PREPARE BURST", "Test", Now() + 1500)
+    Msg("Test: warnings for 4s and a practice combo. Follow the flashing icons.")
+end
+
+function DK.ResetLearned()
+    setup.samples = {}
+    Msg("Measured hit times cleared.")
+end
+
+function DK.Status()
+    DK.Rescan()
+    Msg("Setup: |cFFFFFF" .. setup.name .. "|r")
+    for i, b in ipairs(setup.buffs) do
+        if b.name ~= "" then
+            local l = loc[b.name]
+            Msg(string.format("Buff %s: %s%s", b.name, l and "|c33FF33on bar|r" or "|cFF9900NOT ON BARS|r",
+                l and DK.Remaining(i, Now()) == nil and "  |cFFCC00(no timer seen yet - cast it once)|r" or ""))
+        end
+    end
+    local plan = DK.Plan()
+    for i, s in ipairs(setup.steps) do
+        if s.name ~= "" and not loc[s.name] then Msg("Burst " .. s.name .. ": |cFF9900NOT ON BARS|r") end
+    end
+    if plan then
+        for n, i in ipairs(plan.order) do
+            local hit, learned, count = DK.HitDelay(setup.steps[i])
+            Msg(string.format("%d. %s - press at %d ms, hits %d ms later (%s)%s", n, StepName(i), plan.press[i], hit,
+                learned and "measured" or "setting, " .. count .. "/3 measured", i == plan.target and " |cFFC832<- hit target|r" or ""))
+        end
+        Msg("Everything lands " .. floor(plan.impact) .. " ms after the first skill.")
+    end
+    Msg(DK.GroupStatus())
+end
+
+local function Slash(arg)
+    local cmd, rest = (arg or ""):match("^%s*(%S*)%s*(.-)%s*$")
+    cmd = zo_strlower(cmd or "")
+    if cmd == "test" then DK.Test()
+    elseif cmd == "move" then
+        DK.SetMoving(not DK.moving)
+        Msg(DK.moving and "Drag the boxes, then type /dkp move again." or "Positions saved.")
+    elseif cmd == "reset" then DK.ResetLearned()
+    elseif cmd == "status" then DK.Status()
+    elseif cmd == "call" then DK.CallBurst()
+    elseif cmd == "lead" then DK.ClaimLead()
+    elseif cmd == "leader" then DK.SetLeader(rest)
+    elseif cmd == "grouptest" then DK.GroupTest()
+    elseif cmd == "crew" and rest == "load" then DK.LoadCrew()
+    elseif cmd == "crew" and rest == "share" then DK.ShareCrew()
+    elseif cmd == "crew" and rest == "off" then DK.LeaveCrewPlan()
+    else
+        Msg("/dkp status, test, move, reset")
+        Msg("Group: /dkp lead (I am burst leader), /dkp leader @name, /dkp leader crown, /dkp call, /dkp grouptest")
+        Msg("Crew plan: /dkp crew load, /dkp crew share, /dkp crew off (back to my own setup)")
+    end
+end
+
+---------------------------------------------------------------------------
+-- Init
+---------------------------------------------------------------------------
+-- Call after changing the setup.
+function DK.Reload()
+    setup = DK.sv.setups[DK.SetupIndex()]
+    combo = nil
+    for i = 1, DK.MAX_BUFFS do state[i] = {} end
+    DK.Rescan()
+end
+
+local function OnLoaded(_, addon)
+    if addon ~= DK.addon then return end
+    EM:UnregisterForEvent(DK.name, EVENT_ADD_ON_LOADED)
+    DK.sv = ZO_SavedVars:NewAccountWide("DKPerfect_SV", 1, nil, DK.defaults)
+    if not DK.sv.setups then DK.sv.setups = { FirstSetup(DK.sv) } end
+    DK.Reload()
+    BuildUI()
+    DK.InitGroup()
+    if DK.BuildSettings then DK.BuildSettings() end
+
+    EM:RegisterForEvent(DK.name, EVENT_ACTION_SLOT_ABILITY_USED, OnSlotUsed)
+    EM:RegisterForEvent(DK.name, EVENT_PLAYER_ACTIVATED, DK.Rescan)
+    EM:RegisterForEvent(DK.name, EVENT_ACTION_SLOT_UPDATED, DK.Rescan)
+    EM:RegisterForEvent(DK.name, EVENT_ACTION_SLOTS_ALL_HOTBARS_UPDATED, DK.Rescan)
+
+    EM:RegisterForEvent(DK.name, EVENT_EFFECT_CHANGED, OnEffectChanged)
+    EM:AddFilterForEvent(DK.name, EVENT_EFFECT_CHANGED, REGISTER_FILTER_UNIT_TAG, "player")
+
+    for _, result in ipairs({ ACTION_RESULT_DAMAGE, ACTION_RESULT_CRITICAL_DAMAGE,
+                              ACTION_RESULT_BLOCKED_DAMAGE, ACTION_RESULT_DAMAGE_SHIELDED }) do
+        local id = DK.name .. "Hit" .. result
+        EM:RegisterForEvent(id, EVENT_COMBAT_EVENT, OnDamage)
+        EM:AddFilterForEvent(id, EVENT_COMBAT_EVENT,
+            REGISTER_FILTER_COMBAT_RESULT, result,
+            REGISTER_FILTER_SOURCE_COMBAT_UNIT_TYPE, COMBAT_UNIT_TYPE_PLAYER)
+    end
+
+    EM:RegisterForUpdate(DK.name, 0, OnUpdate)
+    SLASH_COMMANDS["/dkp"] = Slash
+    SLASH_COMMANDS["/topg"] = Slash
+end
+
+ZO_CreateStringId("SI_BINDING_NAME_DKP_CALL_BURST", "Call group burst (countdown)")
+ZO_CreateStringId("SI_BINDING_NAME_DKP_LEADER_TARGET", "Make target the burst leader")
+EM:RegisterForEvent(DK.name, EVENT_ADD_ON_LOADED, OnLoaded)

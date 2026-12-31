@@ -1,0 +1,12 @@
+<Bindings>
+    <Layer name="SI_KEYBINDINGS_LAYER_GENERAL">
+        <Category name="topG-giga-burst-timer-400">
+            <Action name="DKP_CALL_BURST">
+                <Down>DKPerfect.CallBurst()</Down>
+            </Action>
+            <Action name="DKP_LEADER_TARGET">
+                <Down>DKPerfect.LeaderFromTarget()</Down>
+            </Action>
+        </Category>
+    </Layer>
+</Bindings>

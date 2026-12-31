@@ -1,0 +1,485 @@
+-- Crew plan: the burst leader loads everyone's skills, plans each member's setup, and shares it.
+-- Skills travel as ability ids, so it works between different game languages.
+local DK = DKPerfect
+local max, min, floor = math.max, math.min, math.floor
+
+-- NOTE: must be reserved on https://wiki.esoui.com/LibGroupBroadcast_IDs before a public release.
+local PROTOCOL_ID, PROTOCOL_NAME = 498, "DKPerfectCrew"
+local REQUEST, LOADOUT, PLAN, RESULT = 0, 1, 2, 3
+local FORMAT = 1
+local WORD_BITS, WORDS_PER_PART, MAX_PARTS = 24, 7, 8   -- one part always fits into one broadcast
+local ANSWER_MS, TRIES = 7000, 4
+local FIRST_SLOT, LAST_SLOT = 3, 8
+local BARS = { HOTBAR_CATEGORY_PRIMARY, HOTBAR_CATEGORY_BACKUP }
+local APPLIED, DECLINED = 1, 2
+
+local protocol
+local clock, lastNow = 0, nil       -- runs only outside combat, because nothing is sent in combat
+local queue = {}                    -- parts waiting to be sent
+local inFlight                      -- { part, since }: handed to LibGroupBroadcast, not sent yet
+local jobs = {}                     -- @name -> { kind, words, id, tries, deadline }
+local incoming = {}                 -- sender + kind + id -> { parts, count, since }
+local pending                       -- plan waiting for the end of combat
+local replyDue                      -- a leader asked for my skills
+local nextId = 0
+DK.crewState = {}                   -- @name -> text for the menu
+
+local function Changed() if DK.RefreshSettings then DK.RefreshSettings() end end
+local function SetState(name, text) DK.crewState[name] = text Changed() end
+
+---------------------------------------------------------------------------
+-- Skills as numbers: ability id * 2, +1 for scribed skills
+---------------------------------------------------------------------------
+local function SlotRef(slot, cat)
+    local id = GetSlotBoundId(slot, cat)
+    if not id or id <= 0 then return nil end
+    local crafted = ACTION_TYPE_CRAFTED_ABILITY and GetSlotType(slot, cat) == ACTION_TYPE_CRAFTED_ABILITY
+    return id * 2 + (crafted and 1 or 0)
+end
+
+function DK.RefName(ref)
+    local id = floor(ref / 2)
+    local name
+    if ref % 2 == 1 then name = GetCraftedAbilityDisplayName(id) else name = GetAbilityName(id) end
+    if not name or name == "" then return "#" .. id end
+    return zo_strformat("<<1>>", name)
+end
+
+-- Name of the skill as it is on my own bars, or nil.
+local function SlottedName(ref)
+    for _, cat in ipairs(BARS) do
+        for slot = FIRST_SLOT, LAST_SLOT do
+            if SlotRef(slot, cat) == ref then return zo_strformat("<<1>>", GetSlotName(slot, cat)) end
+        end
+    end
+end
+
+local function NameHash(name)
+    local h = 7
+    name = zo_strlower(name)
+    for i = 1, #name do h = (h * 33 + name:byte(i)) % 1048573 end
+    return h + 1            -- 0 means everyone
+end
+
+local function Me() return GetUnitDisplayName("player") end
+
+---------------------------------------------------------------------------
+-- Packing
+---------------------------------------------------------------------------
+local function Pack(values)         -- values: { number, bits, number, bits, ... }
+    local words, word, used = {}, 0, 0
+    for i = 1, #values, 2 do
+        local v, n = values[i], values[i + 1]
+        v = max(0, min(2 ^ n - 1, floor(v + 0.5)))
+        for b = n - 1, 0, -1 do
+            word = word * 2 + floor(v / 2 ^ b) % 2
+            used = used + 1
+            if used == WORD_BITS then words[#words + 1] = word word, used = 0, 0 end
+        end
+    end
+    if used > 0 then words[#words + 1] = word * 2 ^ (WORD_BITS - used) end
+    return words
+end
+
+local function Reader(words)
+    local pos = 0
+    return function(n)
+        local v = 0
+        for _ = 1, n do
+            local word = words[floor(pos / WORD_BITS) + 1]
+            if not word then error("message too short") end
+            v = v * 2 + floor(word / 2 ^ (WORD_BITS - 1 - pos % WORD_BITS)) % 2
+            pos = pos + 1
+        end
+        return v
+    end
+end
+
+-- steps and buffs with a `ref`; empty ones are left out.
+local function PackSetup(out, set)
+    local function Add(v, n) out[#out + 1] = v out[#out + 1] = n end
+    local steps, buffs, target = {}, {}, 1
+    for i, s in ipairs(set.steps) do
+        if s.ref then
+            steps[#steps + 1] = s
+            if i == set.target then target = #steps end
+        end
+    end
+    for _, b in ipairs(set.buffs) do if b.ref then buffs[#buffs + 1] = b end end
+    Add(FORMAT, 4) Add(#steps, 4) Add(target - 1, 3) Add(#buffs, 4)
+    for _, s in ipairs(steps) do
+        Add(s.ref, 21) Add(s.hit / 10, 10) Add(s.mode == "fixed" and 1 or 0, 1)
+        Add(s.at / 10, 10) Add(s.lead / 25, 6) Add(s.count, 4)
+    end
+    for _, b in ipairs(buffs) do Add(b.ref, 21) Add(b.warnMs / 100, 7) end
+    return out
+end
+
+local function ReadSetup(read)
+    assert(read(4) == FORMAT, "different addon version")
+    local set = DK.NewSetup("")
+    local numSteps, target, numBuffs = read(4), read(3) + 1, read(4)
+    assert(numSteps <= DK.MAX_STEPS and numBuffs <= DK.MAX_BUFFS, "bad message")
+    for i = 1, numSteps do
+        local s = set.steps[i]
+        s.ref, s.hit, s.mode = read(21), min(10000, read(10) * 10), read(1) == 1 and "fixed" or "auto"
+        s.at, s.lead, s.count = min(10000, read(10) * 10), min(1000, read(6) * 25), max(1, min(10, read(4)))
+    end
+    for i = 1, numBuffs do
+        set.buffs[i].ref, set.buffs[i].warnMs = read(21), min(8000, read(7) * 100)
+    end
+    set.target = target <= numSteps and target or 1
+    return set
+end
+
+---------------------------------------------------------------------------
+-- Sending
+---------------------------------------------------------------------------
+local function Enqueue(kind, to, id, words)
+    local count = max(1, math.ceil(#words / WORDS_PER_PART))
+    if count > MAX_PARTS then return end
+    for p = 1, count do
+        local part = { kind = kind, to = to, id = id, part = p - 1, parts = count - 1, words = {} }
+        for i = (p - 1) * WORDS_PER_PART + 1, min(#words, p * WORDS_PER_PART) do part.words[#part.words + 1] = words[i] end
+        queue[#queue + 1] = part
+    end
+    return queue[#queue]
+end
+
+local function NewId()
+    nextId = (nextId + 1) % 16
+    return nextId
+end
+
+local function StartJob(name, kind, words)
+    local job = { kind = kind, words = words, id = NewId(), tries = 1 }
+    jobs[name] = job
+    job.last = Enqueue(kind, NameHash(name), job.id, words)
+end
+
+-- True if a crew part may have used the broadcast that just went out.
+function DK.CrewPartSent()
+    if not inFlight then return false end
+    local part = inFlight.part
+    inFlight = nil
+    for _, job in pairs(jobs) do
+        if job.last == part then job.deadline = clock + ANSWER_MS end
+    end
+    return true
+end
+
+---------------------------------------------------------------------------
+-- Member side
+---------------------------------------------------------------------------
+local function SendLoadout(leader, id)
+    local refs, seen = {}, {}
+    for _, cat in ipairs(BARS) do
+        for slot = FIRST_SLOT, LAST_SLOT do
+            local ref = SlotRef(slot, cat)
+            if ref and not seen[ref] then seen[ref] = true refs[#refs + 1] = ref end
+        end
+    end
+    local out = { #refs, 4 }
+    for _, ref in ipairs(refs) do out[#out + 1] = ref out[#out + 1] = 21 end
+    -- My current setup is the leader's starting point, with my measured hit times.
+    local own = DK.Setup()
+    local set = { steps = {}, buffs = {}, target = own.target }
+    for i, s in ipairs(own.steps) do
+        local l = DK.Loc(s.name)
+        set.steps[i] = { ref = l and SlotRef(l.slot, l.cat), hit = DK.HitDelay(s), mode = s.mode, at = s.at, lead = s.lead, count = s.count }
+    end
+    for i, b in ipairs(own.buffs) do
+        local l = b.on and DK.Loc(b.name)
+        set.buffs[i] = { ref = l and SlotRef(l.slot, l.cat) or nil, warnMs = b.warnMs }
+    end
+    Enqueue(LOADOUT, NameHash(leader), id, Pack(PackSetup(out, set)))
+end
+
+local function FindBuff(name)
+    for _, s in ipairs(DK.sv.setups) do
+        for _, b in ipairs(s.buffs) do
+            if b.name == name and (b.known or b.manual > 0) then return b end
+        end
+    end
+end
+
+local function Median(samples)
+    local copy = {}
+    for i, v in ipairs(samples) do copy[i] = v end
+    table.sort(copy)
+    return copy[floor((#copy + 1) / 2)]
+end
+
+-- The plan gets its own setup, so nobody's own setups are touched.
+local function ApplyPlan(from, plan)
+    local sv, char = DK.sv, GetCurrentCharacterId()
+    local missing, mask = {}, 0
+    local function Name(ref, bit)
+        local name = SlottedName(ref)
+        if name then return name end
+        mask = mask + 2 ^ bit
+        missing[#missing + 1] = DK.RefName(ref)
+        return missing[#missing]
+    end
+    local set = DK.NewSetup("Crew plan (" .. from .. ")")
+    set.crewChar, set.target = char, plan.target
+    for i, p in ipairs(plan.steps) do
+        if p.ref then
+            local s = set.steps[i]
+            s.name, s.hit, s.mode, s.at, s.lead, s.count = Name(p.ref, i - 1), p.hit, p.mode, p.at, p.lead, p.count
+            local key = zo_strlower(s.name)
+            for _, old in ipairs(sv.setups) do
+                local samples = old.samples[key]
+                -- Keep my own measurements, unless the leader chose a different time.
+                if samples and #samples >= 3 and math.abs(Median(samples) - p.hit) <= 20 then
+                    set.samples[key] = ZO_DeepTableCopy(samples)
+                end
+            end
+        end
+    end
+    local anyBuff = false
+    for i, p in ipairs(plan.buffs) do
+        if p.ref then
+            anyBuff = true
+            local b = set.buffs[i]
+            b.name, b.warnMs = Name(p.ref, 7 + i), p.warnMs
+            local known = FindBuff(b.name)
+            if known then b.known, b.manual = known.known, known.manual end
+        end
+    end
+    if not anyBuff then set.buffs = ZO_DeepTableCopy(DK.Setup().buffs) end
+
+    local current, index = DK.SetupIndex(), nil
+    for i, s in ipairs(sv.setups) do if s.crewChar == char then index = i end end
+    if index then set.back = index == current and sv.setups[index].back or current
+    else index, set.back = #sv.setups + 1, current end
+    if set.back == index then set.back = nil end
+    sv.setups[index] = set
+    DK.UseSetup(index)
+    DK.Msg("Crew plan from |cFFC832" .. from .. "|r is active. Your own setups are unchanged.")
+    if #missing > 0 then DK.Msg("|cFF9900Not on your bars:|r " .. table.concat(missing, ", ")) end
+    Changed()
+    return mask
+end
+
+function DK.LeaveCrewPlan()
+    local set = DK.Setup()
+    if not set.crewChar then DK.Msg("You are already using your own setup.") return end
+    local back = set.back and DK.sv.setups[set.back] and set.back
+    if not back then
+        for i, s in ipairs(DK.sv.setups) do if not s.crewChar then back = i break end end
+    end
+    if not back then DK.Msg("You have no other setup.") return end
+    DK.UseSetup(back)
+    DK.Msg("Back to your setup: " .. DK.Setup().name)
+    Changed()
+end
+
+local function Answer(to, id, code, mask)
+    Enqueue(RESULT, NameHash(to), id, Pack({ code, 4, mask or 0, 16 }))
+end
+
+---------------------------------------------------------------------------
+-- Leader side
+---------------------------------------------------------------------------
+-- Everyone in the group except me.
+local function Members()
+    local out = {}
+    if not IsUnitGrouped("player") then return out end
+    for i = 1, GetGroupSize() do
+        local tag = GetGroupUnitTagByIndex(i)
+        if tag and not AreUnitsEqual(tag, "player") then
+            local name = GetUnitDisplayName(tag)
+            if name and name ~= "" and IsUnitOnline(tag) then out[#out + 1] = { name = name, tag = tag } end
+        end
+    end
+    return out
+end
+DK.CrewMembers = Members
+
+local function CanLead()
+    if not protocol then DK.Msg(DK.GroupStatus())
+    elseif not IsUnitGrouped("player") then DK.Msg("You are not in a group.")
+    elseif not DK.IsLeader() then DK.Msg("Only the burst leader can do this. Type /topg lead to take over.")
+    elseif IsUnitInCombat("player") then DK.Msg("Not possible in combat.")
+    else return true end
+end
+
+function DK.LoadCrew()
+    if not CanLead() then return end
+    for _, m in ipairs(Members()) do
+        StartJob(m.name, REQUEST, {})
+        SetState(m.name, "asking ...")
+    end
+end
+
+local function HasSteps(entry)
+    for _, s in ipairs(entry.setup.steps) do if s.ref then return true end end
+    return false
+end
+
+-- name: only this member; nil: everyone.
+function DK.ShareCrew(name)
+    if not CanLead() then return end
+    local sent = 0
+    for _, m in ipairs(Members()) do
+        if not name or m.name == name then
+            local entry = DK.sv.crew[m.name]
+            if not entry then SetState(m.name, "|cFF9900no plan - press Load crew first|r")
+            elseif not HasSteps(entry) then SetState(m.name, "|cFF9900no burst skills planned|r")
+            else
+                StartJob(m.name, PLAN, Pack(PackSetup({}, entry.setup)))
+                SetState(m.name, "sending ...")
+                sent = sent + 1
+            end
+        end
+    end
+    if sent > 0 then DK.Msg("Sharing the plan with " .. sent .. " player(s). A few seconds each.")
+    else DK.Msg("Nobody to share with yet. Load the crew first.") end
+end
+
+local function OnLoadout(name, tag, words)
+    local read = Reader(words)
+    local refs = {}
+    for i = 1, read(4) do refs[i] = read(21) end
+    local set = ReadSetup(read)
+    local entry = DK.sv.crew[name]
+    -- A plan that already exists is kept; only the list of skills is updated.
+    if not entry or not HasSteps(entry) then entry = { setup = set } DK.sv.crew[name] = entry end
+    entry.refs, entry.class = refs, zo_strformat("<<1>>", GetUnitClass(tag) or "")
+    if jobs[name] and jobs[name].kind == REQUEST then jobs[name] = nil end
+    SetState(name, "skills loaded")
+end
+
+local function OnResult(name, id, words)
+    local read = Reader(words)
+    local code, mask = read(4), read(16)
+    local job = jobs[name]
+    if job then
+        if job.id ~= id then return end
+        jobs[name] = nil
+    end
+    if code == DECLINED then SetState(name, "|cFF9900has crew plans turned off|r") return end
+    if code ~= APPLIED then return end
+    local entry, missing = DK.sv.crew[name], {}
+    if entry then
+        local function Check(list, first)
+            local n = first
+            for _, s in ipairs(list) do
+                if s.ref then
+                    if floor(mask / 2 ^ n) % 2 == 1 then missing[#missing + 1] = DK.RefName(s.ref) end
+                    n = n + 1
+                end
+            end
+        end
+        Check(entry.setup.steps, 0)
+        Check(entry.setup.buffs, 8)
+    end
+    if #missing > 0 then SetState(name, "|cFF9900active, but not on their bars: " .. table.concat(missing, ", ") .. "|r")
+    else SetState(name, "|c33FF33plan active|r") end
+end
+
+-- How long before the hit this member starts, and how much time they get from me.
+function DK.CrewTiming(name)
+    local entry = DK.sv.crew[name]
+    local theirs, mine = entry and DK.Plan(entry.setup), DK.Plan()
+    if not theirs then return nil end
+    if not mine then return theirs.impact end
+    local notice = mine.impact - 700        -- the message needs about this long
+    if DK.sv.announce == "key" then notice = notice + DK.sv.leadIn
+    elseif DK.sv.announce == "second" and mine.order[2] then notice = notice - mine.press[mine.order[2]] end
+    return theirs.impact, notice
+end
+
+---------------------------------------------------------------------------
+-- Receiving
+---------------------------------------------------------------------------
+local function OnMessage(tag, kind, id, words)
+    local name = GetUnitDisplayName(tag)
+    if kind == REQUEST or kind == PLAN then
+        local leader = DK.LeaderTag()
+        if not leader or not AreUnitsEqual(tag, leader) then return end
+        if not DK.sv.crewAccept then Answer(name, id, DECLINED) return end
+        if kind == REQUEST then replyDue = { name = name, id = id }     -- same id on a retry: parts that arrived still count
+        else pending = { from = name, id = id, plan = ReadSetup(Reader(words)) } end
+    elseif DK.IsLeader() then
+        if kind == LOADOUT then OnLoadout(name, tag, words) else OnResult(name, id, words) end
+    end
+end
+
+function DK.OnCrewData(tag, data)
+    if AreUnitsEqual(tag, "player") or (data.to ~= 0 and data.to ~= NameHash(Me())) then return end
+    local key = GetUnitDisplayName(tag) .. data.kind .. ":" .. data.id
+    local now = GetGameTimeMilliseconds()
+    local box = incoming[key]
+    if not box or box.count ~= data.parts + 1 or now - box.since > 45000 then
+        box = { parts = {}, count = data.parts + 1, since = now }
+        incoming[key] = box
+    end
+    box.parts[data.part + 1] = data.words
+    local words = {}
+    for i = 1, box.count do
+        if not box.parts[i] then return end
+        for _, w in ipairs(box.parts[i]) do words[#words + 1] = w end
+    end
+    incoming[key] = nil
+    local ok, err = pcall(OnMessage, tag, data.kind, data.id, words)
+    if not ok then DK.Msg("|cFF9900Crew plan message from " .. GetUnitDisplayName(tag) .. " not understood.|r Same addon version? " .. tostring(err)) end
+end
+
+---------------------------------------------------------------------------
+-- Every frame
+---------------------------------------------------------------------------
+-- busy: a burst message is waiting, which always goes first.
+function DK.UpdateCrew(now, busy)
+    local step = lastNow and now - lastNow or 0
+    lastNow = now
+    if not protocol or IsUnitInCombat("player") then return end
+    clock = clock + step
+    if not IsUnitGrouped("player") then
+        if #queue > 0 or next(jobs) then queue, jobs, inFlight = {}, {}, nil end
+        replyDue = nil
+    end
+    if pending and not DK.GetCombo() then
+        local p = pending
+        pending = nil
+        Answer(p.from, p.id, APPLIED, ApplyPlan(p.from, p.plan))
+    end
+    if replyDue then
+        DK.Rescan()
+        SendLoadout(replyDue.name, replyDue.id)
+        replyDue = nil
+    end
+    for name, job in pairs(jobs) do
+        if job.deadline and clock > job.deadline then
+            job.deadline = nil
+            if job.tries >= TRIES then
+                jobs[name] = nil
+                SetState(name, "|cFF9900no answer (addon missing, old version, or in combat)|r")
+            else
+                job.tries = job.tries + 1
+                job.last = Enqueue(job.kind, NameHash(name), job.id, job.words)
+            end
+        end
+    end
+    if inFlight and clock - inFlight.since > 5000 then DK.CrewPartSent() end
+    if not inFlight and not busy and queue[1] then
+        local part = table.remove(queue, 1)
+        inFlight = { part = part, since = clock }
+        protocol:Send(part)
+    end
+end
+
+function DK.InitCrew(LGB, handler)
+    nextId = GetGameTimeMilliseconds() % 16
+    local p = handler:DeclareProtocol(PROTOCOL_ID, PROTOCOL_NAME)
+    p:AddField(LGB.CreateNumericField("kind", { minValue = 0, maxValue = 3 }))
+    p:AddField(LGB.CreateNumericField("to", { minValue = 0, maxValue = 1048575 }))
+    p:AddField(LGB.CreateNumericField("id", { minValue = 0, maxValue = 15 }))
+    p:AddField(LGB.CreateNumericField("part", { minValue = 0, maxValue = MAX_PARTS - 1 }))
+    p:AddField(LGB.CreateNumericField("parts", { minValue = 0, maxValue = MAX_PARTS - 1 }))
+    p:AddField(LGB.CreateArrayField(LGB.CreateNumericField("words", { minValue = 0, maxValue = 2 ^ WORD_BITS - 1 }), { maxLength = WORDS_PER_PART }))
+    p:OnData(DK.OnCrewData)
+    assert(p:Finalize({ isRelevantInCombat = false, replaceQueuedMessages = false }), "crew protocol not accepted")
+    protocol = p
+end
