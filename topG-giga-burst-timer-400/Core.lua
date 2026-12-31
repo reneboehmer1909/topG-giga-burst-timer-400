@@ -6,7 +6,7 @@
 -- In a group the leader shares the impact moment and everyone counts back from it.
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.2.0" }
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.3.0" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
 local floor, max, min, abs = math.floor, math.max, math.min, math.abs
@@ -105,6 +105,18 @@ end
 local function Now() return GetGameTimeMilliseconds() end
 local function Msg(s) d("|c28D75A[topG|r|cFFC832-400]|r " .. s) end
 DK.Msg = Msg
+local function Secs(ms) return string.format("%.1f s", ms / 1000) end
+
+-- A message that also shows up in the settings menu, where the chat is hidden.
+local notice
+function DK.Notice(text)
+    notice = { text = text, at = Now() }
+    Msg(text)
+end
+function DK.NoticeText()
+    if notice and Now() - notice.at < 30000 then return notice.text end
+    return ""
+end
 
 ---------------------------------------------------------------------------
 -- Finding skills on the bars
@@ -224,6 +236,35 @@ local function NewWindow(suffix, w, h, xKey, yKey)
     return t
 end
 
+-- Shown while the windows can be dragged. Not part of the HUD, so it is never hidden by a menu.
+local function BuildMoveBar()
+    local bar = WM:CreateTopLevelWindow(DK.name .. "MoveBar")
+    bar:SetDimensions(620, 118)
+    bar:SetAnchor(TOP, GuiRoot, TOP, 0, 110)
+    bar:SetDrawTier(DT_HIGH)
+    bar:SetMouseEnabled(true)
+    bar:SetHidden(true)
+    local bg = WM:CreateControl(nil, bar, CT_BACKDROP)
+    bg:SetAnchorFill(bar)
+    bg:SetCenterColor(0, 0, 0, 0.75)
+    bg:SetEdgeColor(1, 0.78, 0.2, 1)
+    bg:SetEdgeTexture("", 1, 1, 2)
+    local text = WM:CreateControl(nil, bar, CT_LABEL)
+    text:SetFont("$(BOLD_FONT)|19|soft-shadow-thick")
+    text:SetDimensions(600, 54)
+    text:SetHorizontalAlignment(TEXT_ALIGN_CENTER)
+    text:SetVerticalAlignment(TEXT_ALIGN_CENTER)
+    text:SetAnchor(TOP, bar, TOP, 0, 8)
+    text:SetColor(1, 0.78, 0.2, 1)
+    text:SetText("Drag the three boxes to where you want them.\nNo mouse pointer? Press your cursor key (default: the . key).")
+    local done = WM:CreateControlFromVirtual(DK.name .. "MoveDone", bar, "ZO_DefaultButton")
+    done:SetAnchor(BOTTOM, bar, BOTTOM, 0, -10)
+    done:SetWidth(220)
+    done:SetText("Done - save positions")
+    done:SetHandler("OnClicked", function() DK.SetMoving(false) end)
+    return bar
+end
+
 local function NewLabel(parent, size, w, h, align)
     local l = WM:CreateControl(nil, parent, CT_LABEL)
     l:SetFont(Font(size))
@@ -234,6 +275,7 @@ local function NewLabel(parent, size, w, h, align)
 end
 
 local function BuildUI()
+    ui.moveBar = BuildMoveBar()
     ui.warnWin = NewWindow("Warn", 560, 230, "warnX", "warnY")
     for i = 1, DK.MAX_BUFFS do
         local c = WM:CreateControl(nil, ui.warnWin, CT_CONTROL)
@@ -277,6 +319,15 @@ local function BuildUI()
     ui.pop:SetAnchor(TOP, ui.popWin, TOP, 0, 0)
     ui.popSub = NewLabel(ui.popWin, 30, 1100, 40)
     ui.popSub:SetAnchor(TOP, ui.pop, BOTTOM, 0, 0)
+
+    for win, text in pairs({ [ui.warnWin] = "Buff warnings", [ui.burstWin] = "Timing text", [ui.popWin] = "Group burst popup" }) do
+        local l = NewLabel(win, 15, 300, 20, TEXT_ALIGN_LEFT)
+        l:SetAnchor(BOTTOMLEFT, win, BOTTOMLEFT, 6, -3)
+        l:SetColor(1, 0.6, 0, 1)
+        l:SetText(text)
+        l:SetHidden(true)
+        win.moveLabel = l
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -391,6 +442,34 @@ local function Learn(step, delay)
     if #s > 9 then table.remove(s, 1) end
 end
 
+-- A setting that is more than 0.9 s off can never be fine-tuned, because hits that far away
+-- are not trusted. So the first damage after every cast is watched as well: three casts in
+-- a row with the same far-off delay are believed.
+local probes, far, hinted = {}, {}, {}
+
+local function Probe(step, delay)
+    local key = zo_strlower(step.name)
+    local known = setup.samples[key]
+    if abs(delay - step.hit) <= 900 or (known and #known > 0) then far[key] = nil return end
+    local f = far[key] or {}
+    far[key] = f
+    f[#f + 1] = delay
+    if #f > 3 then table.remove(f, 1) end
+    if #f < 3 or max(f[1], f[2], f[3]) - min(f[1], f[2], f[3]) > 300 then return end
+    far[key] = nil
+    local found = floor((f[1] + f[2] + f[3]) / 150 + 0.5) * 50
+    if step.hit == 0 and DK.sv.autoLearn then
+        step.hit = min(10000, found)
+        setup.samples[key] = { f[1], f[2], f[3] }
+        Msg(string.format("Measured: |cFFC832%s|r hits %s after the press. The burst timing now uses that.", step.name, Secs(found)))
+        if DK.RefreshSettings then DK.RefreshSettings() end
+    elseif not hinted[key] then
+        hinted[key] = true
+        Msg(string.format("|cFF9900%s hits about %s after the press, but its setting says %s.|r Correct \"Hits after\" in the burst combo settings.",
+            step.name, Secs(found), Secs(step.hit)))
+    end
+end
+
 ---------------------------------------------------------------------------
 -- Uptime
 ---------------------------------------------------------------------------
@@ -497,6 +576,7 @@ local function UpdateUptime(now, flashOn)
         else
             st.shownAt = nil
             ui.warn[i]:SetHidden(true)
+            ui.warn[i].shownFor = nil
         end
     end
 
@@ -509,10 +589,13 @@ local function UpdateUptime(now, flashOn)
         c:SetDimensions(size * scale, size * scale)
         c:ClearAnchors()
         c:SetAnchor(CENTER, ui.warnWin, CENTER, (n - (#shown + 1) / 2) * (size + gap), -20)
-        c.icon:SetTexture(where.icon)
-        c.border:SetCenterColor(0, 0, 0, 0.6)
+        if c.shownFor ~= where or c.shownBar ~= GetActiveHotbarCategory() then
+            c.shownFor, c.shownBar = where, GetActiveHotbarCategory()
+            c.icon:SetTexture(where.icon)
+            c.border:SetCenterColor(0, 0, 0, 0.6)
+            c.key:SetText(KeyText(where))
+        end
         if flashOn then c.border:SetEdgeColor(1, 0.1, 0.05, 1) else c.border:SetEdgeColor(1, 1, 1, 1) end
-        c.key:SetText(KeyText(where))
         c:SetHidden(false)
     end
 end
@@ -520,8 +603,8 @@ end
 ---------------------------------------------------------------------------
 -- Burst plan
 ---------------------------------------------------------------------------
--- Returns { impact, press = {step -> ms after the first skill}, order = {steps by time} }
--- or nil if the setup has no usable combo.
+-- Returns { impact, press = {step -> ms after the first skill}, order = {steps by time},
+-- hit = {step -> cast-to-damage delay used} } or nil if the setup has no usable combo.
 -- `other` is the planned setup of a crew member, whose skills are known by `ref`.
 function DK.Plan(other)
     local set = other or setup
@@ -535,13 +618,14 @@ function DK.Plan(other)
     local target = first
     for _, i in ipairs(list) do if i == set.target then target = i end end
 
-    local press = { [first] = 0 }
+    local press, hit = { [first] = 0 }, {}
+    for _, i in ipairs(list) do hit[i] = Hit(steps[i]) end
     if target ~= first then press[target] = max(GCD, steps[target].at) end
-    local impact = press[target] + Hit(steps[target])
+    local impact = press[target] + hit[target]
     for _, i in ipairs(list) do
         local s = steps[i]
         if not press[i] then
-            press[i] = s.mode == "fixed" and s.at or (impact - Hit(s) - s.lead)
+            press[i] = s.mode == "fixed" and s.at or (impact - hit[i] - s.lead)
         end
     end
     table.sort(list, function(a, b)
@@ -549,8 +633,30 @@ function DK.Plan(other)
         if press[a] ~= press[b] then return press[a] < press[b] end
         return a < b
     end)
-    for n = 2, #list do press[list[n]] = max(press[list[n]], press[list[n - 1]] + GCD) end
-    return { impact = impact, press = press, order = list, target = target, first = first }
+    -- One global cooldown for every press of the skill before.
+    for n = 2, #list do
+        local before = list[n - 1]
+        press[list[n]] = max(press[list[n]], press[before] + GCD * max(1, steps[before].count or 1))
+    end
+    return { impact = impact, press = press, order = list, target = target, first = first, hit = hit }
+end
+
+-- The plan as text, one line per skill. nameOf(step, number) gives the name to show.
+function DK.PlanLines(plan, set, nameOf)
+    local lines = {}
+    for _, i in ipairs(plan.order) do
+        local s, notes = set.steps[i], {}
+        if i == plan.target then notes[#notes + 1] = "|cFFC832hit target|r" end
+        if s.mode == "fixed" and i ~= plan.target and i ~= plan.first then notes[#notes + 1] = "fixed time" end
+        if s.mode == "auto" and i ~= plan.target and s.count == 1 then
+            local off = plan.press[i] + plan.hit[i] - plan.impact
+            if off > 50 then notes[#notes + 1] = "|cFF9900lands " .. Secs(off) .. " late|r"
+            elseif off < -50 then notes[#notes + 1] = "lands " .. Secs(-off) .. " early" end
+        end
+        lines[#lines + 1] = string.format("|cFFFFFF%s|r   %s%s%s", Secs(plan.press[i]), nameOf(s, i),
+            s.count > 1 and " x" .. s.count or "", #notes > 0 and "   - " .. table.concat(notes, ", ") or "")
+    end
+    return lines
 end
 
 ---------------------------------------------------------------------------
@@ -574,10 +680,7 @@ local function ClearText()
     for _, r in ipairs(ui.rows) do r:SetText("") end
 end
 
-local function StepName(i)
-    local name = setup.steps[i].name
-    return loc[name] and loc[name].name or name
-end
+local StepName
 
 -- "Soul of Flame" -> "SoF", "Incinerate" -> "Inci"
 local function Short(name)
@@ -752,7 +855,7 @@ local function UpdateBurst(now, flashOn)
 end
 
 local function OnDamage(_, _, isError, abilityName)
-    if not combo or isError or not abilityName or abilityName == "" then return end
+    if isError or not abilityName or abilityName == "" then return end
     local list = damageNames[abilityName]
     if not list then
         list = {}
@@ -760,9 +863,19 @@ local function OnDamage(_, _, isError, abilityName)
         for i, s in ipairs(setup.steps) do if Matches(clean, s.name) then list[#list + 1] = i end end
         damageNames[abilityName] = list
     end
+    if #list == 0 then return end
+    local now = Now()
+    for _, i in ipairs(list) do
+        local castAt = probes[i]
+        if castAt then
+            probes[i] = nil
+            if now >= castAt and now - castAt <= 12000 then Probe(setup.steps[i], now - castAt) end
+        end
+    end
+    if not combo then return end
     for _, i in ipairs(list) do
         if combo.casts[i] and not combo.hits[i] then
-            local now, step = Now(), setup.steps[i]
+            local step = setup.steps[i]
             local delay = now - combo.casts[i]
             local measured = step.mode == "auto" or i == combo.target or i == combo.first
             if delay >= 0 and (not measured or abs(delay - step.hit) <= 900) then
@@ -797,7 +910,12 @@ local function OnSlotUsed(_, slot)
     for i, b in ipairs(setup.buffs) do
         if Matches(clean, b.name) then OnBuffCast(i, clean, slot, cat, castAt) end
     end
-    if DK.sv.burst then OnBurstCast(clean, castAt) end
+    if not DK.sv.burst then return end
+    for i, s in ipairs(setup.steps) do
+        -- Only skills whose hit time matters for the timing.
+        if (s.mode == "auto" or i == setup.target) and Matches(clean, s.name) then probes[i] = castAt end
+    end
+    OnBurstCast(clean, castAt)
 end
 
 ---------------------------------------------------------------------------
@@ -806,7 +924,15 @@ end
 local function OnUpdate()
     local now = Now()
     DK.UpdateGroup(now)
-    if DK.moving then return end
+    if DK.moving then
+        -- Dragging needs the mouse pointer: ask for it once, as soon as no menu is open any more.
+        local scenes = SCENE_MANAGER
+        if DK.wantCursor and scenes and scenes.SetInUIMode and not (scenes.IsInUIMode and scenes:IsInUIMode()) then
+            DK.wantCursor, DK.gaveCursor = false, true
+            scenes:SetInUIMode(true)
+        end
+        return
+    end
     local flashOn = (now * DK.sv.flashHz / 1000) % 1 < 0.6
     wanted = {}
     UpdatePopup(now)
@@ -822,16 +948,22 @@ local function OnUpdate()
 end
 
 function DK.SetMoving(on)
-    DK.moving = on
+    on = on and true or false
+    if on == (DK.moving or false) then return end
+    if on and IsUnitInCombat("player") then Msg("Not while you are in combat.") return end
+    DK.moving, DK.wantCursor = on, on
+    ui.moveBar:SetHidden(not on)
     for _, w in ipairs({ ui.warnWin, ui.burstWin, ui.popWin }) do
         w:SetMouseEnabled(on)
         w:SetMovable(on)
         w.moveBg:SetHidden(not on)
+        w.moveLabel:SetHidden(not on)
     end
     for i, c in ipairs(ui.warn) do
         local l = loc[setup.buffs[i].name]
         local show = on and l and i <= 4
         c:SetHidden(not show)
+        c.shownFor = nil
         if show then
             c:SetDimensions(DK.sv.iconSize, DK.sv.iconSize)
             c:ClearAnchors()
@@ -845,8 +977,22 @@ function DK.SetMoving(on)
     combo, popup, textUntil = nil, nil, 0
     ClearText()
     ui.pop:SetText(on and "PREPARE BURST" or "")
+    ui.pop:SetColor(0.2, 1, 0.35, 1)
     ui.popSub:SetText("")
-    if on then ui.big:SetText("+/- ms") end
+    if on then ui.big:SetText("|c33FF33+12 ms|r") end
+    -- Back to the normal camera, if the mouse pointer was only there for dragging.
+    local scenes = SCENE_MANAGER
+    if not on and DK.gaveCursor and scenes and scenes.IsShowing and scenes:IsShowing("hudui") then scenes:SetInUIMode(false) end
+    if not on then DK.gaveCursor = false end
+    Msg(on and "Drag the boxes, then click Done (or type /topg move again)." or "Window positions saved.")
+end
+
+-- For buttons in the settings menu: the HUD is hidden there, so close the menu first.
+function DK.FromMenu(func)
+    return function()
+        if SCENE_MANAGER and SCENE_MANAGER.ShowBaseScene then SCENE_MANAGER:ShowBaseScene() end
+        zo_callLater(func, 500)
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -860,12 +1006,69 @@ function DK.Test()
         combo.called, combo.practice = true, true
     end
     DK.Popup("PREPARE BURST", "Test", Now() + 1500)
-    Msg("Test: warnings for 4s and a practice combo. Follow the flashing icons.")
+    if plan or next(loc) then Msg("Test: buff warnings for 4 s and a practice burst. Press each skill when its key flashes green.")
+    else Msg("|cFF9900Nothing to test yet:|r none of the skills in your setup are on your bars. Type /topg to pick them.") end
 end
 
 function DK.ResetLearned()
     setup.samples = {}
     Msg("Measured hit times cleared.")
+end
+
+function StepName(i)
+    local name = setup.steps[i].name
+    return loc[name] and loc[name].name or name
+end
+
+-- Skills of the active setup: on the bars / configured but missing.
+local function Found(list)
+    local found, missing = {}, {}
+    for _, e in ipairs(list) do
+        if e.name ~= "" and e.on ~= false then
+            if loc[e.name] then found[#found + 1] = loc[e.name].name else missing[#missing + 1] = e.name end
+        end
+    end
+    return found, missing
+end
+
+-- What the addon is doing right now, for the top of the settings menu.
+function DK.Summary()
+    local buffs, noBuffs = Found(setup.buffs)
+    local steps, noSteps = Found(setup.steps)
+    local lines = { "Setup: |cFFFFFF" .. setup.name .. "|r" .. (setup.crewChar and "  (sent by your burst leader)" or "") }
+    if #buffs + #steps + #noBuffs + #noSteps == 0 then
+        lines[#lines + 1] = "|cFF9900Nothing is set up yet.|r Open \"Buff warnings\" or \"Burst combo\" below and pick your skills."
+    else
+        lines[#lines + 1] = "Buff warnings: " .. (not DK.sv.uptime and "turned off" or #buffs > 0 and "|cFFFFFF" .. table.concat(buffs, ", ") .. "|r" or "none")
+        local plan = DK.Plan()
+        lines[#lines + 1] = "Burst combo: " .. (not DK.sv.burst and "turned off" or plan and "|cFFFFFF" .. table.concat(steps, " > ")
+            .. "|r, lands " .. Secs(plan.impact) .. " after the first press" or "none")
+        for _, n in ipairs(noSteps) do noBuffs[#noBuffs + 1] = n end
+        if #noBuffs > 0 then lines[#lines + 1] = "|cFF9900Not on your bars: " .. table.concat(noBuffs, ", ") .. "|r" end
+    end
+    lines[#lines + 1] = DK.GroupStatus()
+    return table.concat(lines, "\n")
+end
+
+-- The burst combo in press order, for the settings menu.
+function DK.PlanText()
+    local plan = DK.Plan()
+    if not plan then return "|cFF9900No burst skill on your bars yet.|r Pick your skills below, in the order you press them." end
+    local lines = DK.PlanLines(plan, setup, function(_, i) return StepName(i) end)
+    table.insert(lines, 1, "Press order (time after your first skill):")
+    lines[#lines + 1] = "Everything lands |cFFFFFF" .. Secs(plan.impact) .. "|r after the first press."
+    local measured, waiting = {}, {}
+    for _, i in ipairs(plan.order) do
+        local s = setup.steps[i]
+        if s.mode == "auto" or i == plan.target then
+            local hit, learned, count = DK.HitDelay(s)
+            if learned then measured[#measured + 1] = string.format("%s %.2f s", StepName(i), hit / 1000)
+            elseif DK.sv.autoLearn then waiting[#waiting + 1] = string.format("%s (%d of 3 hits)", StepName(i), count) end
+        end
+    end
+    if #measured > 0 then lines[#lines + 1] = "Measured hit times in use: " .. table.concat(measured, ", ") end
+    if #waiting > 0 then lines[#lines + 1] = "Still using the setting: " .. table.concat(waiting, ", ") end
+    return table.concat(lines, "\n")
 end
 
 function DK.Status()
@@ -897,9 +1100,8 @@ local function Slash(arg)
     local cmd, rest = (arg or ""):match("^%s*(%S*)%s*(.-)%s*$")
     cmd = zo_strlower(cmd or "")
     if cmd == "test" then DK.Test()
-    elseif cmd == "move" then
-        DK.SetMoving(not DK.moving)
-        Msg(DK.moving and "Drag the boxes, then type /dkp move again." or "Positions saved.")
+    elseif cmd == "" and DK.panel and LibAddonMenu2 and LibAddonMenu2.OpenToPanel then LibAddonMenu2:OpenToPanel(DK.panel)
+    elseif cmd == "move" then DK.SetMoving(not DK.moving)
     elseif cmd == "reset" then DK.ResetLearned()
     elseif cmd == "status" then DK.Status()
     elseif cmd == "call" then DK.CallBurst()
@@ -910,9 +1112,9 @@ local function Slash(arg)
     elseif cmd == "crew" and rest == "share" then DK.ShareCrew()
     elseif cmd == "crew" and rest == "off" then DK.LeaveCrewPlan()
     else
-        Msg("/dkp status, test, move, reset")
-        Msg("Group: /dkp lead (I am burst leader), /dkp leader @name, /dkp leader crown, /dkp call, /dkp grouptest")
-        Msg("Crew plan: /dkp crew load, /dkp crew share, /dkp crew off (back to my own setup)")
+        Msg("/topg opens the settings. Also: /topg status, test, move, reset (forget measured hit times)")
+        Msg("Group: /topg lead (I am the burst leader), /topg leader @name, /topg leader crown, /topg call, /topg grouptest")
+        Msg("Crew plan: /topg crew load, /topg crew share, /topg crew off (back to my own setup)")
     end
 end
 
@@ -922,23 +1124,60 @@ end
 -- Call after changing the setup.
 function DK.Reload()
     setup = DK.sv.setups[DK.SetupIndex()]
-    combo = nil
+    combo, probes, far = nil, {}, {}
     for i = 1, DK.MAX_BUFFS do state[i] = {} end
     DK.Rescan()
+end
+
+-- Say what is missing instead of silently doing nothing. The skill hint comes once per character.
+local greeted = false
+local function Greet()
+    if not LibAddonMenu2 then Msg("|cFF9900The settings menu needs the addon LibAddonMenu-2.0.|r Install it, then type /topg.") end
+    local told, char = DK.sv.told or {}, GetCurrentCharacterId()
+    DK.sv.told = told
+    if next(loc) == nil and not told[char] then
+        told[char] = true
+        Msg("None of the skills in your setup \"" .. setup.name .. "\" are on your bars. Type |cFFC832/topg|r to pick your skills"
+            .. (IsUnitGrouped("player") and ", or let your burst leader send you a plan." or "."))
+    end
+end
+
+local function OnActivated()
+    if DK.sv.fresh then
+        -- The Dragonknight example only makes sense for a Dragonknight.
+        DK.sv.fresh = nil
+        local class = GetUnitClassId("player")
+        if class and class > 1 and #DK.sv.setups == 1 then
+            DK.sv.setups[1] = DK.NewSetup("My setup")
+            DK.Reload()
+        end
+    end
+    DK.Rescan()
+    DK.RestoreLeader()
+    if not greeted then
+        greeted = true
+        zo_callLater(Greet, 4000)
+    end
 end
 
 local function OnLoaded(_, addon)
     if addon ~= DK.addon then return end
     EM:UnregisterForEvent(DK.name, EVENT_ADD_ON_LOADED)
     DK.sv = ZO_SavedVars:NewAccountWide("DKPerfect_SV", 1, nil, DK.defaults)
-    if not DK.sv.setups then DK.sv.setups = { FirstSetup(DK.sv) } end
+    if not DK.sv.setups then
+        DK.sv.fresh = DK.sv.names == nil        -- not an update from version 1
+        DK.sv.setups = { FirstSetup(DK.sv) }
+    end
     DK.Reload()
     BuildUI()
     DK.InitGroup()
     if DK.BuildSettings then DK.BuildSettings() end
 
     EM:RegisterForEvent(DK.name, EVENT_ACTION_SLOT_ABILITY_USED, OnSlotUsed)
-    EM:RegisterForEvent(DK.name, EVENT_PLAYER_ACTIVATED, DK.Rescan)
+    EM:RegisterForEvent(DK.name, EVENT_PLAYER_ACTIVATED, OnActivated)
+    EM:RegisterForEvent(DK.name, EVENT_PLAYER_COMBAT_STATE, function(_, inCombat)
+        if inCombat and DK.moving then DK.SetMoving(false) end      -- never fight with the addon paused
+    end)
     EM:RegisterForEvent(DK.name, EVENT_ACTION_SLOT_UPDATED, DK.Rescan)
     EM:RegisterForEvent(DK.name, EVENT_ACTION_SLOTS_ALL_HOTBARS_UPDATED, DK.Rescan)
 

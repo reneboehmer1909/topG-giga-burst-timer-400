@@ -17,15 +17,16 @@ Works with any class and any skills. The default setup is a Dragonknight combo.
 1. Download the zip from the [latest release](../../releases/latest).
 2. Unzip it into `Documents\Elder Scrolls Online\live\AddOns`.
 3. Install [LibAddonMenu-2.0](https://www.esoui.com/downloads/info7-LibAddonMenu.html), LibGroupBroadcast and LibDebugLogger. The group features need the last two.
-4. Restart ESO and type `/topg status`.
+4. Restart ESO and type `/topg` to open the settings.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
+| `/topg` | Open the settings |
 | `/topg status` | Check your setup and group sync |
 | `/topg test` | Preview everything |
-| `/topg move` | Drag the windows, type it again to save |
+| `/topg move` | Drag the windows, then click Done |
 | `/topg reset` | Clear measured hit times |
 | `/topg lead` | Become the burst leader |
 | `/topg leader @name` | Follow someone else (only for you) |
@@ -36,7 +37,7 @@ Works with any class and any skills. The default setup is a Dragonknight combo.
 
 ## Status
 
-Tested in simulation only, not yet in live group fights. Bug reports are welcome.
+Buff warnings and burst timing have run in the live game. Group sync, crew plans and the settings menu of 2.3.0 are tested in simulation only. Bug reports are welcome.
 
 The LibGroupBroadcast protocol IDs 497 and 498 are not reserved yet, so another addon could in theory use the same ones.
 

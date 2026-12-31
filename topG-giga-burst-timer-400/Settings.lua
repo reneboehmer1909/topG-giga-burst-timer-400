@@ -1,11 +1,11 @@
--- Settings panel (Settings > Addons > topG-giga-burst-timer-400). Needs LibAddonMenu-2.0.
+-- Settings panel (Settings > Addons > topG-giga-burst-timer-400, or /topg). Needs LibAddonMenu-2.0.
 local DK = DKPerfect
 local NONE = "(none)"
 local max = math.max
 
 -- Green-gold menu: headings fade from green to gold, everything else is gold.
 local GOLD = "FFC832"
-local function Gold(text) return "|c" .. GOLD .. text .. "|r" end
+local function Gold(text) return "|c" .. GOLD .. text:gsub("|r", "|r|c" .. GOLD) .. "|r" end
 local function Fade(text)
     local out, n = {}, #text
     for i = 1, n do
@@ -21,9 +21,10 @@ end
 local function PaintMenu(controls)
     for _, c in ipairs(controls) do
         if c.type == "submenu" then
-            c.name = Colored(c.name, Fade)
+            -- Titles that are worked out while the menu is open bring their own colors.
+            if type(c.name) == "string" then c.name = Fade(c.name) end
             PaintMenu(c.controls)
-        elseif c.type ~= "header" then      -- headers contain colors already
+        elseif c.type ~= "header" then
             c.name = Colored(c.name, Gold)
             c.text = Colored(c.text, Gold)
         end
@@ -35,7 +36,65 @@ function DK.BuildSettings()
     local LAM = LibAddonMenu2
     if not LAM then return end
     local sv, def = DK.sv, DK.defaults
-    local skillRefs = {}
+
+    ---------------------------------------------------------------------
+    -- Dropdowns whose choices change (skills on the bars, group members ...)
+    ---------------------------------------------------------------------
+    local ownDrops, crewDrops = {}, {}
+    local function Dynamic(list, option, build)
+        option.choices, option.choicesValues = build()
+        list[#list + 1] = { option = option, build = build }
+        return option
+    end
+    local function Rebuild(list)
+        for _, e in ipairs(list) do
+            local texts, values = e.build()
+            e.option.choices, e.option.choicesValues = texts, values
+            local control = _G[e.option.reference]
+            if control and control.UpdateChoices then
+                control:UpdateChoices(texts, values)
+                control:UpdateValue()       -- new choices blank the shown text
+            end
+        end
+    end
+
+    local function Check(name, tip, key)
+        return { type = "checkbox", name = name, tooltip = tip, default = def[key],
+                 getFunc = function() return sv[key] end, setFunc = function(v) sv[key] = v end }
+    end
+    local function Slider(name, tip, key, lo, hi, step)
+        return { type = "slider", name = name, tooltip = tip, min = lo, max = hi, step = step, default = def[key],
+                 getFunc = function() return sv[key] end, setFunc = function(v) sv[key] = v end }
+    end
+    local PRESS = { "Line up with the burst", "At a fixed time" }
+    local PRESS_TIP = "Line up: the addon works out the moment, so that this skill's damage lands together with the hit target.\n"
+        .. "Fixed time: always the same time after your first skill, for skills that do no damage."
+
+    -- First filled step, and the hit target that is really used.
+    local function First(set, filled)
+        for i, s in ipairs(set.steps) do if filled(s) then return i end end
+        return 0
+    end
+    local function Target(set, filled)
+        local s = set.steps[set.target]
+        return s and filled(s) and set.target or First(set, filled)
+    end
+    local function HitChoices(set, filled, nameOf)
+        local texts, values = {}, {}
+        for i, s in ipairs(set.steps) do
+            if filled(s) then texts[#texts + 1], values[#values + 1] = i .. ". " .. nameOf(s), i end
+        end
+        if #texts == 0 then texts[1], values[1] = "(pick a skill first)", 0 end
+        return texts, values
+    end
+
+    ---------------------------------------------------------------------
+    -- My own setup
+    ---------------------------------------------------------------------
+    local function Named(s) return s.name ~= "" end
+    local function Entry(kind, i) return DK.Setup()[kind][i] end
+    local function Empty(kind, i) return Entry(kind, i).name == "" end
+    local function RefreshOwn() Rebuild(ownDrops) end
 
     -- Everything on the bars, plus every name already used in a setup.
     local function SkillChoices()
@@ -50,73 +109,56 @@ function DK.BuildSettings()
         table.insert(list, 1, NONE)
         return list
     end
-    local function SetupChoices()
-        local names, values = {}, {}
-        for i, s in ipairs(sv.setups) do names[i], values[i] = i .. ". " .. s.name, i end
-        return names, values
-    end
-    local function RefreshChoices()
-        local c = _G["DKPerfectSetupChoice"]
-        if c then c:UpdateChoices(SetupChoices()) end
-        local skills = SkillChoices()
-        for _, ref in ipairs(skillRefs) do
-            if _G[ref] then _G[ref]:UpdateChoices(skills) end
-        end
-    end
-
-    local function Check(name, tip, key)
-        return { type = "checkbox", name = name, tooltip = tip, default = def[key],
-                 getFunc = function() return sv[key] end, setFunc = function(v) sv[key] = v end }
-    end
-    local function Slider(name, tip, key, lo, hi, step)
-        return { type = "slider", name = name, tooltip = tip, min = lo, max = hi, step = step, default = def[key],
-                 getFunc = function() return sv[key] end, setFunc = function(v) sv[key] = v end }
-    end
-    -- Controls that edit one entry of the active setup. kind = "buffs" or "steps".
-    local function Entry(kind, i) return DK.Setup()[kind][i] end
     local function SkillPicker(kind, i)
-        local ref = "DKPerfectSkill_" .. kind .. i
-        skillRefs[#skillRefs + 1] = ref
-        return { type = "dropdown", name = "Skill", tooltip = "Lists the skills on both of your bars.", choices = SkillChoices(),
-                 reference = ref, scrollable = 15,
-                 getFunc = function() local n = Entry(kind, i).name return n == "" and NONE or n end,
-                 setFunc = function(v)
-                     Entry(kind, i).name = v == NONE and "" or v
-                     if kind == "buffs" then Entry(kind, i).known = false end
-                     DK.Reload()
-                 end }
+        return Dynamic(ownDrops, {
+            type = "dropdown", name = "Skill", tooltip = "Lists the skills on both of your bars.",
+            reference = "DKPerfectSkill_" .. kind .. i, scrollable = 15,
+            getFunc = function() local n = Entry(kind, i).name return n == "" and NONE or n end,
+            setFunc = function(v)
+                Entry(kind, i).name = v == NONE and "" or v
+                if kind == "buffs" then Entry(kind, i).known = false end
+                DK.Reload()
+                RefreshOwn()
+            end }, SkillChoices)
     end
-    local function EntrySlider(kind, i, name, tip, key, lo, hi, step, after)
+    local function EntrySlider(kind, i, name, tip, key, lo, hi, step, off, after)
         return { type = "slider", name = name, tooltip = tip, min = lo, max = hi, step = step,
+                 disabled = function() return Empty(kind, i) or (off ~= nil and off()) end,
                  getFunc = function() return Entry(kind, i)[key] end,
                  setFunc = function(v) Entry(kind, i)[key] = v if after then after(Entry(kind, i)) end end }
     end
     local function Title(kind, i, label)
         return function()
-            local n = Entry(kind, i).name
-            local t = "|c28D75A" .. label .. " " .. i .. ":|r " .. (n == "" and "|c777777empty|r" or Gold(n))
-            if kind == "steps" and n ~= "" and DK.Setup().target == i then t = t .. "  |cFFC832<- hit target|r" end
+            local e = Entry(kind, i)
+            local t = "|c28D75A" .. label .. " " .. i .. ":|r " .. (e.name == "" and "|c777777empty|r" or Gold(e.name))
+            if kind == "steps" and e.name ~= "" and Target(DK.Setup(), Named) == i then t = t .. "  |cFFC832<- hit target|r" end
+            if kind == "buffs" and e.name ~= "" and not e.on then t = t .. "  |c777777(off)|r" end
             return t
         end
     end
 
     local setupMenu = {
-        { type = "dropdown", name = "Setup for this character", choices = (SetupChoices()),
-          choicesValues = select(2, SetupChoices()), reference = "DKPerfectSetupChoice",
-          getFunc = DK.SetupIndex, setFunc = DK.UseSetup },
+        { type = "description", text = "A setup is one set of buff warnings plus one burst combo. Make one per build; every character remembers its own." },
+        Dynamic(ownDrops, { type = "dropdown", name = "Setup for this character", reference = "DKPerfectSetupChoice",
+            getFunc = DK.SetupIndex, setFunc = function(v) DK.UseSetup(v) RefreshOwn() end },
+            function()
+                local names, values = {}, {}
+                for i, s in ipairs(sv.setups) do names[i], values[i] = i .. ". " .. s.name, i end
+                return names, values
+            end),
         { type = "editbox", name = "Setup name", getFunc = function() return DK.Setup().name end,
-          setFunc = function(v) DK.Setup().name = v ~= "" and v or "Setup" RefreshChoices() end },
+          setFunc = function(v) DK.Setup().name = v ~= "" and v or "Setup" RefreshOwn() end },
         { type = "button", name = "New empty setup", width = "half", func = function()
               sv.setups[#sv.setups + 1] = DK.NewSetup("Setup " .. #sv.setups + 1)
-              DK.UseSetup(#sv.setups) RefreshChoices()
+              DK.UseSetup(#sv.setups) RefreshOwn()
           end },
         { type = "button", name = "Copy this setup", width = "half", func = function()
               local copy = ZO_DeepTableCopy(DK.Setup())
-              copy.name = copy.name .. " copy"
+              copy.name, copy.crewChar, copy.back = copy.name .. " copy", nil, nil
               sv.setups[#sv.setups + 1] = copy
-              DK.UseSetup(#sv.setups) RefreshChoices()
+              DK.UseSetup(#sv.setups) RefreshOwn()
           end },
-        { type = "button", name = "Delete this setup", width = "half", isDangerous = true, warning = "This cannot be undone.",
+        { type = "button", name = "Delete this setup", isDangerous = true, warning = "This cannot be undone.",
           disabled = function() return #sv.setups < 2 end,
           func = function()
               local gone = DK.SetupIndex()
@@ -127,80 +169,105 @@ function DK.BuildSettings()
               for _, s in ipairs(sv.setups) do
                   if s.back == gone then s.back = nil elseif s.back and s.back > gone then s.back = s.back - 1 end
               end
-              DK.Reload() RefreshChoices()
+              DK.Reload() RefreshOwn()
           end },
     }
 
     local buffMenu = {
-        Check("Enabled", nil, "uptime"),
+        { type = "description", text = "Shortly before a buff runs out, its icon pops up in the middle of the screen and its key flashes on your bar." },
+        Check("Buff warnings on", nil, "uptime"),
         Check("Only in combat", nil, "combatOnly"),
-        Check("Play a sound", nil, "sound"),
+        Check("Play a sound", "A short sound when a warning pops up.", "sound"),
         Slider("Warning icon size", nil, "iconSize", 60, 260, 10),
     }
     for i = 1, DK.MAX_BUFFS do
-        buffMenu[#buffMenu + 1] = { type = "header", name = Title("buffs", i, "Buff") }
-        buffMenu[#buffMenu + 1] = SkillPicker("buffs", i)
-        buffMenu[#buffMenu + 1] = { type = "checkbox", name = "Warn me", getFunc = function() return Entry("buffs", i).on end,
-            setFunc = function(v) Entry("buffs", i).on = v end }
-        buffMenu[#buffMenu + 1] = EntrySlider("buffs", i, "Warn before it ends (ms)", "0 = the moment it ends.", "warnMs", 0, 8000, 100)
-        buffMenu[#buffMenu + 1] = EntrySlider("buffs", i, "Fixed duration (s)", "0 = automatic. Only needed if the automatic timer is wrong.", "manual", 0, 60, 1)
+        buffMenu[#buffMenu + 1] = { type = "submenu", name = Title("buffs", i, "Buff"), controls = {
+            SkillPicker("buffs", i),
+            { type = "checkbox", name = "Warn me", disabled = function() return Empty("buffs", i) end,
+              getFunc = function() return Entry("buffs", i).on end, setFunc = function(v) Entry("buffs", i).on = v end },
+            EntrySlider("buffs", i, "Warn before it ends (ms)", "3000 = three seconds before it runs out. 0 = the moment it ends.", "warnMs", 0, 8000, 100),
+            EntrySlider("buffs", i, "Fixed duration (s)", "Leave at 0: the addon reads the game's own timer. Set a number only if the warning comes at the wrong time.", "manual", 0, 60, 1),
+        } }
     end
 
+    local function IsFirst(i) return First(DK.Setup(), Named) == i end
+    local function IsTarget(i) return Target(DK.Setup(), Named) == i end
+    local function Fixed(i) return Entry("steps", i).mode == "fixed" end
+    local function DropSamples(step) DK.Setup().samples[zo_strlower(step.name)] = nil end
     local burstMenu = {
-        { type = "description", text = "The first skill starts the combo. The HIT TARGET is the skill whose hit is the burst moment: "
-            .. "all skills set to \"Line up\" are timed so they land together with it." },
-        Check("Enabled", nil, "burst"),
-        Check("Measure hit times from my own damage", "After 3 measured hits the real delay replaces the setting.", "autoLearn"),
+        { type = "description", text = "Pick your burst skills in the order you press them. Your first skill starts the combo; "
+            .. "from then on the key to press flashes yellow (get ready) and then green (now), so that all the damage lands in the same moment." },
+        Check("Burst timing on", nil, "burst"),
+        { type = "description", text = DK.PlanText },
+        Dynamic(ownDrops, { type = "dropdown", name = "Hit target", reference = "DKPerfectHitTarget",
+            tooltip = "The skill whose hit is the burst moment. Everything else is timed to land together with it. "
+                .. "As burst leader, this is the moment your whole group aims for.",
+            getFunc = function() return Target(DK.Setup(), Named) end,
+            setFunc = function(v) if v > 0 then DK.Setup().target = v end end },
+            function() return HitChoices(DK.Setup(), Named, function(s) return s.name end) end),
+    }
+    for i = 1, DK.MAX_STEPS do
+        burstMenu[#burstMenu + 1] = { type = "submenu", name = Title("steps", i, "Skill"), controls = {
+            SkillPicker("steps", i),
+            EntrySlider("steps", i, "Hits after (ms)", "Time from pressing the skill to its damage: 0 for instant skills, 5000 for one that explodes after 5 seconds. "
+                .. "A rough value is enough, the addon measures the exact time from your own hits.", "hit", 0, 10000, 50,
+                function() return Fixed(i) and not IsTarget(i) and not IsFirst(i) end, DropSamples),
+            { type = "dropdown", name = "When to press", tooltip = PRESS_TIP, choices = PRESS, choicesValues = { "auto", "fixed" },
+              disabled = function() return Empty("steps", i) or IsFirst(i) or IsTarget(i) end,
+              getFunc = function() return Entry("steps", i).mode end, setFunc = function(v) Entry("steps", i).mode = v end },
+            EntrySlider("steps", i, "Fixed time after the first skill (ms)", "Only for \"At a fixed time\", and for the hit target if it is not your first skill.",
+                "at", 0, 10000, 50, function() return IsFirst(i) or not (Fixed(i) or IsTarget(i)) end),
+            EntrySlider("steps", i, "Land earlier by (ms)", "For debuffs that should be on the enemy just before the burst hits.",
+                "lead", 0, 1000, 25, function() return IsFirst(i) or IsTarget(i) or Fixed(i) end),
+            EntrySlider("steps", i, "Number of presses", "More than 1 for a spammable that you keep pressing at the end.", "count", 1, 10, 1),
+        } }
+    end
+    burstMenu[#burstMenu + 1] = { type = "submenu", name = "Fine tuning", controls = {
+        Check("Measure hit times from my own damage", "After 3 measured hits the real delay replaces the \"Hits after\" setting.", "autoLearn"),
+        { type = "button", name = "Reset measured times", tooltip = "Use this after a patch changed your skills.", func = DK.ResetLearned },
         Slider("Flash this early (ms)", "Your reaction time: press when the flashing starts and you hit the ideal moment.", "leadMs", 0, 800, 25),
         Slider("Flash speed (per second)", nil, "flashHz", 3, 15, 1),
-        Slider("+/- text disappears after (ms)", nil, "textMs", 500, 6000, 250),
-        { type = "button", name = "Clear measured times", func = DK.ResetLearned },
-    }
-    local function DropSamples(step) DK.Setup().samples[zo_strlower(step.name)] = nil end
-    for i = 1, DK.MAX_STEPS do
-        burstMenu[#burstMenu + 1] = { type = "header", name = Title("steps", i, "Skill") }
-        burstMenu[#burstMenu + 1] = SkillPicker("steps", i)
-        burstMenu[#burstMenu + 1] = { type = "checkbox", name = "This is the hit target",
-            getFunc = function() return DK.Setup().target == i end,
-            setFunc = function(v) DK.Setup().target = v and i or 1 end }
-        burstMenu[#burstMenu + 1] = EntrySlider("steps", i, "Hits after (ms)", "Time from pressing it to its damage. Roughly right is enough, the addon measures it.",
-            "hit", 0, 10000, 50, DropSamples)
-        burstMenu[#burstMenu + 1] = { type = "dropdown", name = "When to press", choices = { "Line up with the burst", "At a fixed time" },
-            choicesValues = { "auto", "fixed" }, disabled = function() return i == 1 or DK.Setup().target == i end,
-            getFunc = function() return Entry("steps", i).mode end, setFunc = function(v) Entry("steps", i).mode = v end }
-        burstMenu[#burstMenu + 1] = EntrySlider("steps", i, "Fixed time after the first skill (ms)", "For fixed skills, and for the hit target if it is not the first skill.", "at", 0, 10000, 50)
-        burstMenu[#burstMenu + 1] = EntrySlider("steps", i, "Land earlier by (ms)", "For debuffs that should be up just before the burst.", "lead", 0, 1000, 25)
-        burstMenu[#burstMenu + 1] = EntrySlider("steps", i, "Number of presses", "More than 1 for spammables.", "count", 1, 10, 1)
-    end
+        Slider("+/- text disappears after (ms)", "The small text at the screen edge that shows how early (-) or late (+) each press was.", "textMs", 500, 6000, 250),
+    } }
 
     local groupMenu = {
-        { type = "description", text = "Everyone needs this addon and LibGroupBroadcast. Without a choice the group crown is the burst leader." },
-        { type = "button", name = "I am the burst leader", tooltip = "Tells your whole group.", width = "half", func = function() DK.ClaimLead() end },
-        { type = "button", name = "Use the crown", width = "half", func = function() DK.SetLeader("crown") end },
-        { type = "editbox", name = "Follow this leader", tooltip = "@name of a group member. Only changes it for you.",
-          getFunc = function() local t = DK.LeaderTag() return t and GetUnitDisplayName(t) or "" end,
-          setFunc = function(v) DK.SetLeader(v) end },
-        Check("Red beacon above the leader", nil, "beacon"),
-        Check("Join the leader's bursts", "PREPARE popup and timing help when the leader starts.", "joinCalls"),
+        { type = "description", text = "The burst leader starts, everyone else gets a big PREPARE BURST and their own keys flash, so that the whole group's damage lands "
+            .. "on the leader's hit. Everyone needs this addon and LibGroupBroadcast." },
+        { type = "description", text = function()
+              local note = DK.NoticeText()
+              return DK.GroupStatus() .. (note ~= "" and "\n|cFFFFFF" .. note .. "|r" or "")
+          end },
+        Dynamic(ownDrops, { type = "dropdown", name = "Burst leader", reference = "DKPerfectLeader", scrollable = 15,
+            tooltip = "Who starts the burst. Choosing yourself tells your whole group. Choosing someone else only changes it for you.",
+            getFunc = DK.LeaderChoice, setFunc = function(v) DK.SetLeader(v) end }, DK.LeaderChoices),
+        Check("Red beacon above the leader", "A red arrow in the world, visible through walls.", "beacon"),
+        Check("Join the leader's bursts", "PREPARE BURST popup and flashing keys when the leader starts.", "joinCalls"),
         { type = "dropdown", name = "As leader, tell the group", choices = { "On my first skill", "On my second skill", "Only with the call key" },
-          tooltip = "Second skill: no false alarms if you also cast the first one outside the burst, but the group gets less time.",
+          tooltip = "First skill: the most time for your group.\nSecond skill: no false alarms if you also use your first skill outside the burst, but less time.\n"
+              .. "Call key: a countdown before you start. Set the key under Controls > Keybindings > topG-giga-burst-timer-400.",
           choicesValues = { "first", "second", "key" }, default = def.announce,
           getFunc = function() return sv.announce end, setFunc = function(v) sv.announce = v end },
-        Slider("Call key: countdown (ms)", "Head start for the group before your first skill.", "leadIn", 1000, 6000, 250),
-        Check("The leader may set up my addon", "Crew plan: the burst leader can see the skills on your bars and send you a setup. Your own setups are kept.", "crewAccept"),
-        { type = "button", name = "Back to my own setup", tooltip = "Stops using the leader's crew plan.", func = function() DK.LeaveCrewPlan() end },
-        { type = "button", name = "Test as group member", func = function() DK.GroupTest() end },
+        Slider("Call key: countdown (ms)", "Head start for the group before your own first skill.", "leadIn", 1000, 6000, 250),
+        Check("The leader may set up my addon", "Crew plan: the burst leader can see the skills on your bars and send you a ready-made setup. Your own setups are kept.", "crewAccept"),
+        { type = "button", name = "Back to my setup", tooltip = "Stops using the leader's crew plan and returns to the setup you had before.", width = "half",
+          disabled = function() return not DK.Setup().crewChar end, func = function() DK.LeaveCrewPlan() end },
+        { type = "button", name = "Test as member", tooltip = "Closes the menu and shows what you see when the leader starts a burst.", width = "half",
+          func = DK.FromMenu(function() DK.GroupTest() end) },
     }
 
     ---------------------------------------------------------------------
     -- Crew plan
     ---------------------------------------------------------------------
     local picked                                -- @name of the member being planned
-    local crewRefs = {}
     local blank = DK.NewSetup("")
     local function Crew() return picked and sv.crew[picked] end
     local function Planned() local c = Crew() return c and c.setup or blank end
     local function NoCrew() return Crew() == nil end
+    local function HasRef(s) return s.ref ~= nil end
+    local function NoRef(kind, i) return Planned()[kind][i].ref == nil end
+    local function CrewFirst(i) return First(Planned(), HasRef) == i end
+    local function CrewTarget(i) return Target(Planned(), HasRef) == i end
+    local function CrewFixed(i) return Planned().steps[i].mode == "fixed" end
     local function InGroup()
         local set = {}
         for _, m in ipairs(DK.CrewMembers()) do set[m.name] = true end
@@ -216,14 +283,16 @@ function DK.BuildSettings()
         return names, here
     end
     local function CrewChoices(empty)
-        local names, here = CrewNames()
-        local texts, values = { empty }, { "" }
-        for _, n in ipairs(names) do
-            local class = sv.crew[n].class
-            texts[#texts + 1] = n .. (class and class ~= "" and " - " .. class or "") .. (here[n] and "" or " (not in group)")
-            values[#values + 1] = n
+        return function()
+            local names, here = CrewNames()
+            local texts, values = { empty }, { "" }
+            for _, n in ipairs(names) do
+                local class = sv.crew[n].class
+                texts[#texts + 1] = n .. (class and class ~= "" and " - " .. class or "") .. (here[n] and "" or " (not in group)")
+                values[#values + 1] = n
+            end
+            return texts, values
         end
-        return texts, values
     end
     local function CrewSkills()
         local texts, values, seen, c = { NONE }, { 0 }, {}, Crew()
@@ -242,34 +311,35 @@ function DK.BuildSettings()
         return texts, values
     end
     local function RefreshCrew()
-        local names = CrewNames()
-        if not Crew() then picked = names[1] end
-        if _G["DKPerfectCrewMember"] then _G["DKPerfectCrewMember"]:UpdateChoices(CrewChoices("(press Load crew)")) end
-        if _G["DKPerfectCrewCopy"] then _G["DKPerfectCrewCopy"]:UpdateChoices(CrewChoices("(choose)")) end
-        local texts, values = CrewSkills()
-        for _, ref in ipairs(crewRefs) do
-            if _G[ref] then _G[ref]:UpdateChoices(texts, values) end
-        end
+        if not Crew() then picked = (CrewNames())[1] end
+        Rebuild(crewDrops)
     end
     local function Seconds(ms) return string.format("%.1f s", ms / 1000) end
     local function CrewOverview()
-        local lines, listed = {}, {}
-        local function Line(name)
-            if listed[name] then return end
-            listed[name] = true
-            local text = name .. ": " .. (DK.crewState[name] or (sv.crew[name] and "not shared yet" or "not loaded"))
+        local lines, note = {}, DK.NoticeText()
+        if note ~= "" then lines[1] = "|cFFFFFF" .. note .. "|r" end
+        for _, m in ipairs(DK.CrewMembers()) do
+            local name = m.name
+            local text = name .. ": " .. (DK.crewState[name] or (sv.crew[name] and "plan not shared yet" or "skills not loaded yet"))
             local needs, gets = DK.CrewTiming(name)
             if needs then
                 text = text .. "  |  starts " .. Seconds(needs) .. " before the hit"
                 if gets and needs > gets then
                     text = text .. "  |cFF9900(you only give " .. Seconds(max(0, gets)) .. ": "
-                        .. (sv.announce == "key" and "raise the countdown" or "use the call key") .. ")|r"
+                        .. (sv.announce == "key" and "raise the countdown" or "use the call key") .. " under \"Group burst\")|r"
                 end
             end
             lines[#lines + 1] = text
         end
-        for _, m in ipairs(DK.CrewMembers()) do Line(m.name) end
-        if #lines == 0 then return "Nobody in your group yet. Saved plans can still be edited." end
+        if #lines == 0 then return "Nobody else is in your group yet. Plans you saved earlier can still be edited below." end
+        return table.concat(lines, "\n")
+    end
+    local function CrewPlanText()
+        if NoCrew() then return "No player chosen yet. Press \"Load crew\" while you are in a group." end
+        local plan = DK.Plan(Planned())
+        if not plan then return picked .. " has no burst skills planned yet. Pick them below, in the order they are pressed." end
+        local lines = DK.PlanLines(plan, Planned(), function(s) return DK.RefName(s.ref) end)
+        table.insert(lines, 1, "Press order for " .. picked .. " (time after their first skill):")
         return table.concat(lines, "\n")
     end
     -- Another member may already have a good time for the same skill.
@@ -280,105 +350,121 @@ function DK.BuildSettings()
         return 0
     end
     local function CrewPicker(kind, i)
-        local ref = "DKPerfectCrew_" .. kind .. i
-        crewRefs[#crewRefs + 1] = ref
-        local texts, values = CrewSkills()
-        return { type = "dropdown", name = "Skill", tooltip = "The skills on this player's bars.", choices = texts, choicesValues = values,
-                 reference = ref, scrollable = 15, disabled = NoCrew,
-                 getFunc = function() return Planned()[kind][i].ref or 0 end,
-                 setFunc = function(v)
-                     if NoCrew() then return end
-                     local hit = kind == "steps" and v ~= 0 and KnownHit(v)
-                     local s = Planned()[kind][i]
-                     if s.ref == v then return end
-                     s.ref = v ~= 0 and v or nil
-                     if hit then s.hit = hit end
-                 end }
+        return Dynamic(crewDrops, {
+            type = "dropdown", name = "Skill", tooltip = "The skills on this player's bars.",
+            reference = "DKPerfectCrew_" .. kind .. i, scrollable = 15, disabled = NoCrew,
+            getFunc = function() return Planned()[kind][i].ref or 0 end,
+            setFunc = function(v)
+                if NoCrew() then return end
+                local hit = kind == "steps" and v ~= 0 and KnownHit(v)
+                local s = Planned()[kind][i]
+                if s.ref == v then return end
+                s.ref = v ~= 0 and v or nil
+                if hit then s.hit = hit end
+                RefreshCrew()
+            end }, CrewSkills)
     end
-    local function CrewSlider(kind, i, name, tip, key, lo, hi, step)
+    local function CrewSlider(kind, i, name, tip, key, lo, hi, step, off)
         return { type = "slider", name = name, tooltip = tip, min = lo, max = hi, step = step,
-                 disabled = function() return Planned()[kind][i].ref == nil end,
+                 disabled = function() return NoRef(kind, i) or (off ~= nil and off()) end,
                  getFunc = function() return Planned()[kind][i][key] end,
                  setFunc = function(v) if not NoCrew() then Planned()[kind][i][key] = v end end }
     end
     local function CrewTitle(kind, i, label)
         return function()
-            local set = Planned()
-            local ref = set[kind][i].ref
+            local ref = Planned()[kind][i].ref
             return "|c28D75A" .. label .. " " .. i .. ":|r " .. (ref and Gold(DK.RefName(ref)) or "|c777777empty|r")
-                .. (kind == "steps" and ref and set.target == i and "  |cFFC832<- hit target|r" or "")
+                .. (kind == "steps" and ref and CrewTarget(i) and "  |cFFC832<- hit target|r" or "")
         end
     end
 
     local crewMenu = {
-        { type = "description", text = "For the burst leader. 1. Load crew.  2. Plan each player.  3. Share.\n"
-            .. "Your own timing is your active setup under \"Burst combo\"; everyone lands together with your hit target." },
-        { type = "button", name = "Load crew", tooltip = "Gets the skills and current setup of everyone in your group. Plans you already made are kept.",
+        { type = "description", text = "For the burst leader: set up everyone's addon from here.\n1. Load crew   2. Choose a player and plan their skills   3. Share with crew\n"
+            .. "Your own combo is your setup under \"Burst combo\". Everyone's damage lands together with your hit target." },
+        { type = "button", name = "1. Load crew", tooltip = "Gets the skills and the current setup of everyone in your group. Plans you already made are kept.",
           width = "half", func = function() DK.LoadCrew() end },
-        { type = "button", name = "Share setup with crew", tooltip = "Everyone gets their own plan and it becomes active right away. Their own setups are kept.",
+        { type = "button", name = "3. Share with crew", tooltip = "Everyone gets their own plan and it becomes active right away. Their own setups are kept.",
           width = "half", func = function() DK.ShareCrew() end },
         { type = "description", text = CrewOverview },
-        { type = "dropdown", name = "Plan this player", choices = (CrewChoices("(press Load crew)")),
-          choicesValues = select(2, CrewChoices("(press Load crew)")), reference = "DKPerfectCrewMember", scrollable = 15,
-          getFunc = function() return Crew() and picked or "" end,
-          setFunc = function(v) picked = v ~= "" and v or nil RefreshCrew() end },
-        { type = "dropdown", name = "Copy the plan from", tooltip = "For players with the same build.", choices = (CrewChoices("(choose)")),
-          choicesValues = select(2, CrewChoices("(choose)")), reference = "DKPerfectCrewCopy", scrollable = 15, disabled = NoCrew,
-          getFunc = function() return "" end,
-          setFunc = function(v)
-              if NoCrew() or v == "" or v == picked or not sv.crew[v] then return end
-              Crew().setup = ZO_DeepTableCopy(sv.crew[v].setup)
-              RefreshCrew()
-          end },
-        { type = "button", name = "Share only with this player", width = "half", disabled = NoCrew, func = function() DK.ShareCrew(picked) end },
-        { type = "button", name = "Delete this plan", width = "half", disabled = NoCrew, isDangerous = true, warning = "Load crew brings the player back with their own setup.",
-          func = function() if picked then sv.crew[picked], DK.crewState[picked] = nil, nil end picked = nil DK.RefreshSettings() end },
+        Dynamic(crewDrops, { type = "dropdown", name = "2. Plan this player", reference = "DKPerfectCrewMember", scrollable = 15,
+            getFunc = function() return Crew() and picked or "" end,
+            setFunc = function(v) picked = v ~= "" and v or nil RefreshCrew() end }, CrewChoices("(press Load crew)")),
+        Dynamic(crewDrops, { type = "dropdown", name = "Copy the plan from", tooltip = "For players with the same build.",
+            reference = "DKPerfectCrewCopy", scrollable = 15, disabled = NoCrew,
+            getFunc = function() return "" end,
+            setFunc = function(v)
+                if NoCrew() or v == "" or v == picked or not sv.crew[v] then return end
+                Crew().setup = ZO_DeepTableCopy(sv.crew[v].setup)
+                RefreshCrew()
+            end }, CrewChoices("(choose)")),
+        { type = "button", name = "Share with player", tooltip = "Sends the plan only to the chosen player.", width = "half", disabled = NoCrew,
+          func = function() DK.ShareCrew(picked) end },
+        { type = "button", name = "Delete this plan", width = "half", disabled = NoCrew, isDangerous = true,
+          warning = "\"Load crew\" brings the player back with their own setup.",
+          func = function() if picked then sv.crew[picked], DK.crewState[picked] = nil, nil end picked = nil RefreshCrew() end },
+        { type = "description", text = CrewPlanText },
+        Dynamic(crewDrops, { type = "dropdown", name = "Their hit target", reference = "DKPerfectCrewTarget", disabled = NoCrew,
+            tooltip = "The skill of this player that should land exactly on your hit. Their other skills are timed around it.",
+            getFunc = function() return Target(Planned(), HasRef) end,
+            setFunc = function(v) if v > 0 and not NoCrew() then Planned().target = v end end },
+            function() return HitChoices(Planned(), HasRef, function(s) return DK.RefName(s.ref) end) end),
     }
     for i = 1, DK.MAX_STEPS do
-        local function Add(c) crewMenu[#crewMenu + 1] = c end
-        Add({ type = "header", name = CrewTitle("steps", i, "Skill") })
-        Add(CrewPicker("steps", i))
-        Add({ type = "checkbox", name = "This is the hit target", disabled = function() return Planned().steps[i].ref == nil end,
-            getFunc = function() return Planned().target == i end,
-            setFunc = function(v) if not NoCrew() then Planned().target = v and i or 1 end end })
-        Add(CrewSlider("steps", i, "Hits after (ms)", "Filled in with the player's measured time if they have one.", "hit", 0, 10000, 50))
-        Add({ type = "dropdown", name = "When to press", choices = { "Line up with the burst", "At a fixed time" }, choicesValues = { "auto", "fixed" },
-            disabled = function() local s = Planned() return s.steps[i].ref == nil or i == 1 or s.target == i end,
-            getFunc = function() return Planned().steps[i].mode end,
-            setFunc = function(v) if not NoCrew() then Planned().steps[i].mode = v end end })
-        Add(CrewSlider("steps", i, "Fixed time after the first skill (ms)", "After this player's own first skill.", "at", 0, 10000, 50))
-        Add(CrewSlider("steps", i, "Land earlier by (ms)", "For debuffs that should be up just before the burst.", "lead", 0, 1000, 25))
-        Add(CrewSlider("steps", i, "Number of presses", "More than 1 for spammables.", "count", 1, 10, 1))
+        crewMenu[#crewMenu + 1] = { type = "submenu", name = CrewTitle("steps", i, "Skill"), controls = {
+            CrewPicker("steps", i),
+            CrewSlider("steps", i, "Hits after (ms)", "Time from pressing the skill to its damage. Filled in with the player's own measured time if they have one.",
+                "hit", 0, 10000, 50, function() return CrewFixed(i) and not CrewTarget(i) and not CrewFirst(i) end),
+            { type = "dropdown", name = "When to press", tooltip = PRESS_TIP, choices = PRESS, choicesValues = { "auto", "fixed" },
+              disabled = function() return NoRef("steps", i) or CrewFirst(i) or CrewTarget(i) end,
+              getFunc = function() return Planned().steps[i].mode end,
+              setFunc = function(v) if not NoCrew() then Planned().steps[i].mode = v end end },
+            CrewSlider("steps", i, "Fixed time after the first skill (ms)", "After this player's own first skill.", "at", 0, 10000, 50,
+                function() return CrewFirst(i) or not (CrewFixed(i) or CrewTarget(i)) end),
+            CrewSlider("steps", i, "Land earlier by (ms)", "For debuffs that should be on the enemy just before the burst hits.", "lead", 0, 1000, 25,
+                function() return CrewFirst(i) or CrewTarget(i) or CrewFixed(i) end),
+            CrewSlider("steps", i, "Number of presses", "More than 1 for a spammable.", "count", 1, 10, 1),
+        } }
     end
     for i = 1, DK.MAX_BUFFS do
-        crewMenu[#crewMenu + 1] = { type = "header", name = CrewTitle("buffs", i, "Buff") }
-        crewMenu[#crewMenu + 1] = CrewPicker("buffs", i)
-        crewMenu[#crewMenu + 1] = CrewSlider("buffs", i, "Warn before it ends (ms)", "0 = the moment it ends.", "warnMs", 0, 8000, 100)
+        crewMenu[#crewMenu + 1] = { type = "submenu", name = CrewTitle("buffs", i, "Buff"), controls = {
+            CrewPicker("buffs", i),
+            CrewSlider("buffs", i, "Warn before it ends (ms)", "3000 = three seconds before it runs out. Without any buff here the player keeps their own buff warnings.",
+                "warnMs", 0, 8000, 100),
+        } }
     end
 
+    ---------------------------------------------------------------------
+    -- Panel
+    ---------------------------------------------------------------------
     -- For data that arrives while the menu is open.
     local opened = false
     function DK.RefreshSettings(force)
-        local panel = _G["DKPerfectPanel"]
+        local panel = DK.panel
         if not force and (not opened or not panel or panel:IsHidden()) then return end
-        RefreshChoices()
+        RefreshOwn()
         RefreshCrew()
         CALLBACK_MANAGER:FireCallbacks("LAM-RefreshPanel", panel)
     end
 
-    LAM:RegisterAddonPanel("DKPerfectPanel", { type = "panel", name = Fade(DK.addon), author = "@RDH",
-        version = DK.version, registerForRefresh = true })
+    DK.panel = LAM:RegisterAddonPanel("DKPerfectPanel", { type = "panel", name = Fade(DK.addon), author = "@RDH",
+        version = DK.version, registerForRefresh = true, website = "https://github.com/reneboehmer1909/topG-giga-burst-timer-400" })
     LAM:RegisterOptionControls("DKPerfectPanel", PaintMenu({
-        { type = "button", name = "Test", func = DK.Test, width = "half" },
-        { type = "button", name = "Move windows", tooltip = "Click again to save.", width = "half",
-          func = function() DK.SetMoving(not DK.moving) end },
+        { type = "description", text = DK.Summary },
+        { type = "button", name = "Test", tooltip = "Closes the menu and shows every buff warning plus a practice burst.", width = "half", func = DK.FromMenu(DK.Test) },
+        { type = "button", name = "Move windows", tooltip = "Closes the menu so you can drag the warning icons, the timing text and the popup to where you want them.",
+          width = "half", func = DK.FromMenu(function() DK.SetMoving(true) end) },
         { type = "submenu", name = "Setups", controls = setupMenu },
         { type = "submenu", name = "Buff warnings", controls = buffMenu },
         { type = "submenu", name = "Burst combo", controls = burstMenu },
         { type = "submenu", name = "Group burst", controls = groupMenu },
         { type = "submenu", name = "Crew plan (leader)", controls = crewMenu },
     }))
+    local function Ours(panel) return panel and panel.GetName and panel:GetName() == "DKPerfectPanel" end
+    -- The lists of skills are from the moment the addon loaded: bring them up to date before they are shown.
+    CALLBACK_MANAGER:RegisterCallback("LAM-BeforePanelControlsCreated", function(panel)
+        if Ours(panel) then DK.Rescan() RefreshOwn() RefreshCrew() end
+    end)
     CALLBACK_MANAGER:RegisterCallback("LAM-PanelOpened", function(panel)
-        if panel and panel:GetName() == "DKPerfectPanel" then opened = true DK.Rescan() DK.RefreshSettings(true) end
+        if Ours(panel) then opened = true DK.Rescan() DK.RefreshSettings(true) end
     end)
 end

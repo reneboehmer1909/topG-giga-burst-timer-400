@@ -264,14 +264,14 @@ end
 
 function DK.LeaveCrewPlan()
     local set = DK.Setup()
-    if not set.crewChar then DK.Msg("You are already using your own setup.") return end
+    if not set.crewChar then DK.Notice("You are already using your own setup.") return end
     local back = set.back and DK.sv.setups[set.back] and set.back
     if not back then
         for i, s in ipairs(DK.sv.setups) do if not s.crewChar then back = i break end end
     end
-    if not back then DK.Msg("You have no other setup.") return end
+    if not back then DK.Notice("You have no other setup.") return end
     DK.UseSetup(back)
-    DK.Msg("Back to your setup: " .. DK.Setup().name)
+    DK.Notice("Back to your own setup: " .. DK.Setup().name)
     Changed()
 end
 
@@ -298,19 +298,22 @@ end
 DK.CrewMembers = Members
 
 local function CanLead()
-    if not protocol then DK.Msg(DK.GroupStatus())
-    elseif not IsUnitGrouped("player") then DK.Msg("You are not in a group.")
-    elseif not DK.IsLeader() then DK.Msg("Only the burst leader can do this. Type /topg lead to take over.")
-    elseif IsUnitInCombat("player") then DK.Msg("Not possible in combat.")
+    if not protocol then DK.Notice(DK.GroupStatus())
+    elseif not IsUnitGrouped("player") then DK.Notice("You are not in a group.")
+    elseif not DK.IsLeader() then DK.Notice("Only the burst leader can do this. Choose yourself as burst leader under \"Group burst\" (or type /topg lead).")
+    elseif IsUnitInCombat("player") then DK.Notice("Not possible in combat.")
     else return true end
 end
 
 function DK.LoadCrew()
     if not CanLead() then return end
-    for _, m in ipairs(Members()) do
+    local members = Members()
+    for _, m in ipairs(members) do
         StartJob(m.name, REQUEST, {})
         SetState(m.name, "asking ...")
     end
+    if #members > 0 then DK.Notice("Asking " .. #members .. " player(s) for their skills. A few seconds each.")
+    else DK.Notice("Nobody else in your group is online.") end
 end
 
 local function HasSteps(entry)
@@ -334,8 +337,8 @@ function DK.ShareCrew(name)
             end
         end
     end
-    if sent > 0 then DK.Msg("Sharing the plan with " .. sent .. " player(s). A few seconds each.")
-    else DK.Msg("Nobody to share with yet. Load the crew first.") end
+    if sent > 0 then DK.Notice("Sharing the plan with " .. sent .. " player(s). A few seconds each.")
+    else DK.Notice("Nobody to share with yet. Press \"Load crew\" first.") end
 end
 
 local function OnLoadout(name, tag, words)

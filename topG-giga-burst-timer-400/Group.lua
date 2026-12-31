@@ -42,18 +42,61 @@ function DK.IsLeader()
     return tag ~= nil and AreUnitsEqual(tag, "player")
 end
 
+-- The choice survives /reloadui and a relog, as long as the group is still the same.
+local function Remember()
+    DK.sv.leaderName, DK.sv.leaderMine, DK.sv.leaderAt = leaderName, iClaimed or nil, leaderName and GetTimeStamp() or nil
+    if DK.RefreshSettings then DK.RefreshSettings() end
+end
+
 function DK.SetLeader(name)
-    if not IsUnitGrouped("player") then DK.Msg("You are not in a group.") return end
+    if not IsUnitGrouped("player") then DK.Notice("You are not in a group.") return end
     if not name or name == "" or zo_strlower(name) == "crown" then
         leaderName, iClaimed = nil, false
-        DK.Msg("Burst leader: the group crown.")
+        Remember()
+        DK.Notice("Burst leader: the group crown.")
         return
     end
     local tag = FindMember(name)
-    if not tag then DK.Msg("Not in your group: " .. name) return end
+    if not tag then DK.Notice("Not in your group: " .. name) return end
     if AreUnitsEqual(tag, "player") then DK.ClaimLead() return end
     leaderName, iClaimed = GetUnitDisplayName(tag), false
-    DK.Msg("Burst leader (for you): " .. leaderName)
+    Remember()
+    DK.Notice("Burst leader (only for you): " .. leaderName)
+end
+
+-- For the settings menu: "crown" or the @name that was chosen.
+function DK.LeaderChoice()
+    if leaderName and IsUnitGrouped("player") and FindMember(leaderName) then return leaderName end
+    return "crown"
+end
+
+function DK.LeaderChoices()
+    local texts, values = { "The group crown" }, { "crown" }
+    if not IsUnitGrouped("player") then return texts, values end
+    local crown = GetGroupLeaderUnitTag()
+    if crown and crown ~= "" then texts[1] = "The group crown (" .. GetUnitDisplayName(crown) .. ")" end
+    for i = 1, GetGroupSize() do
+        local tag = GetGroupUnitTagByIndex(i)
+        local name = tag and GetUnitDisplayName(tag)
+        if name and name ~= "" then
+            texts[#texts + 1] = AreUnitsEqual(tag, "player") and "Me - and tell my group" or name
+            values[#values + 1] = name
+        end
+    end
+    return texts, values
+end
+
+function DK.RestoreLeader()
+    local sv = DK.sv
+    if leaderName or not sv.leaderName then return end
+    local tag = IsUnitGrouped("player") and GetTimeStamp() - (sv.leaderAt or 0) < 6 * 3600 and FindMember(sv.leaderName)
+    if not tag then
+        sv.leaderName, sv.leaderMine, sv.leaderAt = nil, nil, nil
+        return
+    end
+    leaderName = GetUnitDisplayName(tag)
+    iClaimed = sv.leaderMine == true and AreUnitsEqual(tag, "player")
+    if iClaimed and protocol then outbox.claim = { kind = CLAIM, id = 0, copies = 2, ends = Now() + 8000 } end
 end
 
 function DK.LeaderFromTarget()
@@ -64,10 +107,15 @@ end
 
 -- Tells the whole group to follow me.
 function DK.ClaimLead()
-    if not IsUnitGrouped("player") then DK.Msg("You are not in a group.") return end
+    if not IsUnitGrouped("player") then DK.Notice("You are not in a group.") return end
     leaderName, iClaimed = GetUnitDisplayName("player"), true
-    DK.Msg("You are the burst leader. Your group has been told.")
-    if protocol then outbox.claim = { kind = CLAIM, id = 0, copies = 2, ends = Now() + 6000 } end
+    Remember()
+    if protocol then
+        outbox.claim = { kind = CLAIM, id = 0, copies = 2, ends = Now() + 6000 }
+        DK.Notice("You are the burst leader. Your group has been told.")
+    else
+        DK.Notice("You are the burst leader, but your group could not be told. " .. DK.GroupStatus())
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -139,7 +187,7 @@ end
 -- Key: countdown first, so that even slow combos fit in.
 function DK.CallBurst()
     if IsUnitGrouped("player") and not DK.IsLeader() then
-        DK.Msg("Only the burst leader can call. Type /dkp lead to take over.")
+        DK.Msg("Only the burst leader can call. Type /topg lead to take over.")
         return
     end
     local plan = DK.Plan()
@@ -166,8 +214,9 @@ function DK.OnGroupData(tag, data)
     if AreUnitsEqual(tag, "player") then return end
     if data.kind == CLAIM then
         local name = GetUnitDisplayName(tag)
-        if leaderName ~= name then DK.Msg("Burst leader: |cFF9900" .. name .. "|r") end
+        if leaderName ~= name then DK.Msg("Burst leader: |cFFC832" .. name .. "|r") end
         leaderName, iClaimed = name, false
+        Remember()
         return
     end
     if not DK.sv.joinCalls or not DK.sv.burst then return end
@@ -274,9 +323,10 @@ function DK.GroupStatus()
     local text
     if protocol then text = "Group sync: |c33FF33ready|r" .. (protocolError and " (crew plans: |cFF9900error|r " .. protocolError .. ")" or "")
     elseif protocolError then text = "Group sync: |cFF9900error|r " .. protocolError
-    else text = "Group sync: |cFF9900off|r - enable LibGroupBroadcast (and LibDebugLogger) in the addon list" end
+    else text = "Group sync: |cFF9900off|r - install and enable the addons LibGroupBroadcast and LibDebugLogger" end
     local tag = DK.LeaderTag()
-    if tag then text = text .. ", burst leader: " .. GetUnitDisplayName(tag) .. (DK.IsLeader() and " (you)" or "") end
+    if tag then text = text .. "  |  Burst leader: |cFFFFFF" .. GetUnitDisplayName(tag) .. "|r" .. (DK.IsLeader() and " (you)" or "")
+    else text = text .. "  |  Not in a group" end
     return text
 end
 
@@ -310,12 +360,21 @@ function DK.InitGroup()
     end
 
     EM:RegisterForEvent(DK.name .. "Group", EVENT_GROUP_MEMBER_LEFT, function()
-        if not IsUnitGrouped("player") then leaderName, iClaimed = nil, false end
+        if not IsUnitGrouped("player") then
+            leaderName, iClaimed = nil, false
+            Remember()
+        elseif DK.RefreshSettings then DK.RefreshSettings() end
     end)
+    local warned = false
     EM:RegisterForEvent(DK.name .. "Group", EVENT_GROUP_MEMBER_JOINED, function()
         -- New members need to know who leads.
         if iClaimed and protocol then
             outbox.claim = { kind = CLAIM, id = 0, copies = 2, ends = Now() + 8000 }
         end
+        if not protocol and not warned then
+            warned = true
+            DK.Msg(DK.GroupStatus())
+        end
+        if DK.RefreshSettings then DK.RefreshSettings() end
     end)
 end
