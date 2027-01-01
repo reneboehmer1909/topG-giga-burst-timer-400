@@ -147,6 +147,12 @@ function DK.BuildSettings()
             getFunc = DK.LeaderChoice, setFunc = function(v) DK.SetLeader(v) end }, DK.LeaderChoices),
         Check("Beam over the leader", "A tall beam in the world on the burst leader's position, as in RdK Group Tool, and a small arrow above their head. "
             .. "Not shown for yourself. Without a chosen leader it only shows in PvP zones. Its color is under Colors.", "beacon"),
+        { type = "checkbox", name = "Stack ring around me for everyone", tooltip = "As burst leader: a ring on the ground around you that everyone in your group sees. "
+            .. "It shows how close they have to stay to you, for heals and everything else that only reaches so far. "
+            .. "For each player the ring is green while they are inside and gold when they are too far away. Also: /topg stack, or the key under Controls > Keybindings.",
+          default = def.stackOn, getFunc = function() return sv.stackOn end, setFunc = function(v) if v ~= sv.stackOn then DK.ToggleStack() end end },
+        Slider("Radius of the stack ring", "In metres. How close to you everyone should stay.", "stackRadius", 3, 20, 1),
+        Check("Show me the leader's stack ring", "The ring on the ground around the burst leader, if the leader has switched it on.", "stackSee"),
         Check("Join the leader's bursts", "The big ATTENTION - GROUP BURST and flashing keys when the leader calls.", "joinCalls"),
         { type = "description", text = "As leader you call a group burst with the call key only: set it under Controls > Keybindings > " .. DK.addon
             .. " (or type /topg call). Your own skills never call the group, so you can use them freely." },
@@ -191,6 +197,9 @@ function DK.BuildSettings()
         Check("Show when the enemies' pull sets are ready", "A small list of the enemies whose Rush of Agony or Dark Convergence was seen. "
             .. "Rush of Agony works once every 8 seconds, Dark Convergence (DC) once every 25: "
             .. "green with a bar means this enemy cannot pull yet, gold means the pull can come again. The line on top shows the next possible pull.", "agonyShow"),
+        Check("Kill target: Sorcerers who streak us", "An enemy Sorcerer who goes through you or someone next to you with Streak (or Bolt Escape) becomes the kill target: "
+            .. "the name is shown, the group is told, and the first time a crosshair touches that Sorcerer they get the game's first target marker over their head. "
+            .. "The game only lets an addon mark the player under your crosshair. Forgotten after 45 seconds without another streak.", "killMark"),
         Check("Show which enemies can be stunned", "A list of the enemies your group has stunned, feared or knocked down, each with the time until they can be stunned again "
             .. "(they are immune for 7 seconds after it ends or they break free), and on top how many of them can be stunned right now. "
             .. "It is an estimate: the game shows no addon an enemy's immunity or where enemies stand, so only your own group's crowd control counts. "
@@ -200,14 +209,36 @@ function DK.BuildSettings()
             .. "A marker the enemy already has is left alone.", "agonyMark"),
     }
 
+    -- One switch for each skill on my bars that has an area. The bars change, so the rows are filled
+    -- in when the menu is shown: row 1 is the first such skill, and so on.
+    local areaMenu = {
+        { type = "description", text = "A green frame on the ground around the area of your own skills. Below are the skills on your two bars that have an area: "
+            .. "switch on the ones you want a frame for. It appears when you use the skill and stays for as long as the skill lasts, or for the seconds you set here. "
+            .. "A rectangle is drawn in front of you and a circle around you, exactly as large as the game says. "
+            .. "For a skill you aim with the crosshair the game does not tell where it was put: its circle is drawn where your crosshair meets the ground, "
+            .. "which is only exact on flat ground. \"Test\" shows a sample rectangle and a circle around you." },
+        Slider("Show a frame for (seconds)", "How long a frame stays on the ground. 0 means: for as long as the skill lasts.", "areaSecs", 0, 60, 1),
+    }
+    for i = 1, 12 do
+        local function Skill() return DK.AreaSkills()[i] end
+        areaMenu[#areaMenu + 1] = { type = "checkbox", default = false,
+            name = function() local s = Skill() return s and s.label or "-" end,
+            tooltip = "The frame has the color \"Good\" from the section Colors.",
+            disabled = function() return Skill() == nil end,
+            getFunc = function() local s = Skill() return s ~= nil and sv.area[s.name] == true end,
+            setFunc = function(v) local s = Skill() if s then sv.area[s.name] = v and true or nil end end }
+    end
+
     local featureMenu = {
         { type = "description", text = "Your own play\n"
             .. "- Buff warnings: a big icon with the key to press before a buff runs out\n"
             .. "- Burst combo: your skill keys flash when it is time to press\n"
-            .. "- Combo planner: skills, press order and timings in one window (/topg plan)" },
+            .. "- Combo planner: skills, press order and timings in one window (/topg plan)\n"
+            .. "- Area frames: a green frame on the ground around the area of the skills you choose" },
         { type = "description", text = "Your group\n"
             .. "- Group burst: the leader calls it, and everyone's damage lands in the same moment\n"
             .. "- Leader beam: a tall beam and an arrow over the burst leader\n"
+            .. "- Stack ring: a ring around the burst leader that shows how close everyone has to stay\n"
             .. "- Crew plans: the leader plans bars and timings for every member (/topg bars sets up yours)\n"
             .. "- Group frames: a slim row for each member with name, health, stamina and magicka\n"
             .. "- Ultimates: everyone's ultimate and how full it is\n"
@@ -220,6 +251,7 @@ function DK.BuildSettings()
             .. "- Negate warning: IN NEGATE while you stand in one, OUT OF NEGATE when you have left it\n"
             .. "- Pull sets: when each enemy's Rush of Agony (8 s) or Dark Convergence (25 s) can pull again\n"
             .. "- Markers: a target marker over enemies who wear a pull set\n"
+            .. "- Kill target: an enemy Sorcerer who streaks through you is named, told to the group and marked\n"
             .. "- Stun list: which enemies your group has stunned, and when they can be stunned again" },
         { type = "description", text = "Look and checks\n"
             .. "- Colors: the colors of everything on screen, and of the leader beam\n"
@@ -318,6 +350,7 @@ function DK.BuildSettings()
         { type = "submenu", name = "Group burst", controls = groupMenu },
         { type = "submenu", name = "Group overview", controls = teamMenu },
         { type = "submenu", name = "Enemy warnings", controls = enemyMenu },
+        { type = "submenu", name = "Area frames", controls = areaMenu },
         { type = "submenu", name = "Colors", controls = colorMenu },
         { type = "description", text = DK.UpdateText },
         { type = "button", name = "Open download page", tooltip = "Opens the newest version on GitHub in your browser (the game asks first). "

@@ -4,6 +4,8 @@
 -- when a pull lands on me or on someone next to me, and a charge shows when its hit lands on me.
 -- Whoever is pulled by one of the two sets tells the group.
 -- And a big text while I stand in a Negate, also found the way Block Pooky finds it: the field's effect on me.
+-- And the kill target: an enemy Sorcerer who goes through us with Streak is remembered, told to the
+-- group and marked the first time a crosshair touches them.
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
 local max, min = math.max, math.min
@@ -32,6 +34,17 @@ local triggerNames          -- their names in the language of the game: morphs h
 -- The game's own target markers, for the enemies who wear Rush of Agony: one each, then they are used again.
 local MARKS = { TARGET_MARKER_TYPE_EIGHT, TARGET_MARKER_TYPE_SEVEN, TARGET_MARKER_TYPE_SIX, TARGET_MARKER_TYPE_FIVE }
 local lastMark = 0
+
+-- Streak and Bolt Escape: the skill and the stuns it leaves on the players it went through.
+local STREAKS = { 23236, 28482, 132946, 23234, 23235 }
+local KILL_PROTOCOL_ID, KILL_PROTOCOL_NAME = 508, "DKPerfectKill"
+local KILL_MS = 45000       -- a kill target nobody was hit by for this long is forgotten
+local KILL_MARK = TARGET_MARKER_TYPE_ONE    -- its own marker: the pull sets use the last four
+local killProtocol          -- nil if LibGroupBroadcast is missing
+local streak = {}           -- ability id -> is it one of them (other numbers are matched by name, once)
+local streakNames
+local kills = {}            -- number made from the enemy's name -> { name, at }
+local killTold = {}         -- the same number -> when I last told my group
 
 -- Negate Magic, Suppression Field, Absorption Field: the field puts an effect of that name on me.
 local NEGATES = { 27706, 28341, 28348 }
@@ -104,10 +117,20 @@ end
 -- But its own target marker can be put on the player under my crosshair: the first time I aim at an
 -- enemy whose Rush of Agony was seen, they get one, and the game keeps it over their head.
 local function MarkUnderCrosshair()
-    if not DK.sv.agonyMark or next(wearers) == nil then return end
+    local pulls, targets = DK.sv.agonyMark and next(wearers) ~= nil, DK.sv.killMark and next(kills) ~= nil
+    if not pulls and not targets then return end
     if not DoesUnitExist("reticleover") or not IsUnitPlayer("reticleover") or not IsUnitAttackable("reticleover") then return end
     local name = Clean(GetUnitName("reticleover"))
     if name == "" then return end
+    -- The kill target comes first and has its own marker. It also takes the place of another marker;
+    -- only the same one is never given twice, because that would take it away again.
+    local k = targets and kills[Number(name)]
+    if k and (not k.name or k.name == name) then
+        k.name = name
+        if GetUnitTargetMarkerType("reticleover") ~= KILL_MARK then AssignTargetMarkerToReticleTarget(KILL_MARK) end
+        return
+    end
+    if not pulls then return end
     local w
     for index = 1, #SETS do
         local found = wearers[Key(Number(name), index)]
@@ -187,6 +210,23 @@ local function UpdateNegate(now, scan)
     end
 end
 
+local function IsStreak(id, name)
+    local known = streak[id]
+    if known == nil then
+        if not streakNames then
+            streakNames = {}
+            for _, n in ipairs(STREAKS) do
+                streak[n] = true
+                local text = Clean(GetAbilityName(n))
+                if text ~= "" then streakNames[text] = true end
+            end
+        end
+        known = streak[id] or streakNames[Clean(name)] or false
+        streak[id] = known
+    end
+    return known
+end
+
 local function CanShare(protocol)
     return protocol ~= nil and DK.sv.teamShare and IsUnitGrouped("player") and not (protocol.IsEnabled and not protocol:IsEnabled())
 end
@@ -236,9 +276,48 @@ local function Incoming(what, abilityId, sourceName, sourceType, targetName, tar
     Warn(now, what, name)
 end
 
+-- An enemy went through us with Streak: that one is the kill target now. name is nil when a group
+-- member told me.
+local function Streaked(number, name, now, hitMe)
+    local k = kills[number]
+    local fresh = not k or now - k.at > SAME_MS
+    kills[number] = { name = name or (k and k.name), at = now }
+    if fresh and DK.sv.killMark then
+        -- Said in the place of the block warning, but only as its small line: it is no order to block.
+        if warnUntil <= now then
+            warnUntil = now + WARN_MS
+            blockText:SetText("")
+            blockSub:SetText("KILL TARGET" .. (kills[number].name and " - " .. kills[number].name or ""))
+            blockSub:SetColor(GOLD[1], GOLD[2], GOLD[3], 1)
+        end
+        MarkUnderCrosshair()
+    end
+    if hitMe and CanShare(killProtocol) and now - (killTold[number] or -1e9) > 5000 then
+        killTold[number] = now
+        killProtocol:Send({ who = number })
+    end
+end
+
+-- Streak as the game reports it: the same rule as for a pull. On me it always counts, on somebody
+-- else only if it does not come from my own group.
+local function StreakEvent(sourceName, sourceType, targetName, targetType)
+    local name, me = Clean(sourceName), Clean(GetUnitName("player"))
+    if name == "" or name == me then return end
+    local hitMe = targetType == COMBAT_UNIT_TYPE_PLAYER or Clean(targetName) == me
+    if not hitMe and (sourceType == COMBAT_UNIT_TYPE_GROUP or InMyGroup(name)) then return end
+    Streaked(Number(name), name, GetGameTimeMilliseconds(), hitMe)
+end
+
+local function OnKillData(tag, data)
+    if AreUnitsEqual(tag, "player") then return end
+    Streaked(data.who, nil, GetGameTimeMilliseconds(), false)
+end
+DK.OnKillData = OnKillData
+
 -- In the game this only gets "effect gained" that is no error: the filters below see to it.
 function DK.OnAgonyEvent(_, result, isError, abilityName, _, _, sourceName, sourceType, targetName, targetType, _, _, _, _, _, _, abilityId)
     if result ~= ACTION_RESULT_EFFECT_GAINED or isError then return end
+    if IsStreak(abilityId, abilityName) then StreakEvent(sourceName, sourceType, targetName, targetType) end
     local what = Trigger(abilityId, abilityName)
     if DK.checking and sourceName and sourceName ~= "" and Clean(sourceName) ~= Clean(GetUnitName("player")) then
         DK.Msg(string.format("effect %s (%d) from %s, on %s%s", Clean(abilityName), abilityId, Clean(sourceName),
@@ -249,7 +328,9 @@ end
 
 -- In the game this only gets damage that landed on me.
 function DK.OnChargeEvent(_, _, isError, abilityName, _, _, sourceName, sourceType, targetName, _, _, _, _, _, _, _, abilityId)
-    if isError or not CHARGES[abilityId] then return end
+    if isError then return end
+    if IsStreak(abilityId, abilityName) then StreakEvent(sourceName, sourceType, targetName, COMBAT_UNIT_TYPE_PLAYER) return end
+    if not CHARGES[abilityId] then return end
     Incoming(Trigger(abilityId, abilityName), abilityId, sourceName, sourceType, targetName, COMBAT_UNIT_TYPE_PLAYER)
 end
 
@@ -335,17 +416,22 @@ function DK.BuildAgony()
 end
 
 local function Draw(now)
-    local n, soonest, ready = 0, nil, false
-    -- left: ms until this enemy's set can pull again, 0 or less = it can
+    local n, soonest, ready, pulls, target = 0, nil, false, 0, nil
+    -- left: ms until this enemy's set can pull again, 0 or less = it can. Without a set: a kill target.
     local function Add(name, left, set)
         n = n + 1
-        if left and left > 0 then soonest = min(soonest or left, left) else ready = true end
+        if set then
+            pulls = pulls + 1
+            if left and left > 0 then soonest = min(soonest or left, left) else ready = true end
+        else
+            target = target or name
+        end
         if n > ROWS then return end
         local r = rows[n]
         local c = left and left > 0 and GREEN or GOLD
         r.name:SetText(name)
         r.name:SetColor(c[1], c[2], c[3], 1)
-        r.text:SetText(left and left > 0 and string.format("%s %.1f", set.label, left / 1000) or set.label .. " ready")
+        r.text:SetText(not set and "KILL" or left and left > 0 and string.format("%s %.1f", set.label, left / 1000) or set.label .. " ready")
         r.text:SetColor(c[1], c[2], c[3], 1)
         r.fill:SetHidden(not (left and left > 0))
         if left and left > 0 then
@@ -355,8 +441,18 @@ local function Draw(now)
         end
         r.row:SetHidden(false)
     end
+    -- Kill targets first: the one who streaked last on top.
+    if DK.sv.killMark and not DK.moving and not preview then
+        local list = {}
+        for number, k in pairs(kills) do
+            if now - k.at > KILL_MS then kills[number] = nil else list[#list + 1] = k end
+        end
+        table.sort(list, function(a, b) return a.at > b.at end)
+        for _, k in ipairs(list) do Add(k.name or "Sorcerer (via group)") end
+    end
     if DK.sv.agonyShow and not DK.moving then
         if preview then
+            Add("Enemy Sorc")
             Add("Enemy One", 5200, SETS[1])
             Add("Enemy Two", 0, SETS[2])
         else
@@ -372,7 +468,8 @@ local function Draw(now)
     for i = min(n, ROWS) + 1, ROWS do rows[i].row:SetHidden(true) end
     head:SetHidden(n == 0)
     if n > 0 then
-        if ready then head:SetText("|c" .. DK.Hex(GOLD) .. "Enemy pull: possible now|r")
+        if pulls == 0 then head:SetText("|c" .. DK.Hex(GOLD) .. "Kill target: " .. target .. "|r")
+        elseif ready then head:SetText("|c" .. DK.Hex(GOLD) .. "Enemy pull: possible now|r")
         else head:SetText(string.format("|c%sEnemy pull: next in %.1f s|r", DK.Hex(GREEN), soonest / 1000)) end
     end
     return n > 0
@@ -405,7 +502,7 @@ function DK.UpdateAgony(now)
     UpdateNegate(now, scan)
     if not scan then return end
     drawnAt = now
-    if DK.sv.agonyShow and (preview or next(wearers)) or drawn then
+    if DK.sv.agonyShow and (preview or next(wearers)) or DK.sv.killMark and next(kills) or drawn then
         drawn = Draw(now)
     end
 end
@@ -419,4 +516,9 @@ function DK.InitAgony(LGB, handler)
         assert(p:Finalize({ isRelevantInCombat = true, replaceQueuedMessages = false }), set.full .. " protocol not accepted")
         set.protocol = p
     end
+    local k = handler:DeclareProtocol(KILL_PROTOCOL_ID, KILL_PROTOCOL_NAME)
+    k:AddField(LGB.CreateNumericField("who", { minValue = 0, maxValue = 65535 }))
+    k:OnData(OnKillData)
+    assert(k:Finalize({ isRelevantInCombat = true, replaceQueuedMessages = false }), "kill target protocol not accepted")
+    killProtocol = k
 end

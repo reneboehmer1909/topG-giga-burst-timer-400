@@ -6,9 +6,11 @@ An Elder Scrolls Online addon for PvP groups: keep your buffs up, and make all b
 - **Buff warnings:** a big icon with the key to press before a buff runs out.
 - **Burst timing:** your skill buttons flash yellow (get ready) and green (press now).
 - **Combo planner:** one window for skills and timings. It shows your two skill bars as they are in the game, with a skill tree and a search box to pick from; a click puts a skill on your real bar. For each skill you choose whether it is part of the burst combo, gets a buff warning, or both. The press order is a row you can drag; until you do, the addon picks the best order. Every character gets its own setup.
+- **Area frames:** a green frame on the ground around the area of the skills you choose. A rectangle is drawn in front of you and a circle around you, exactly as large as the game says; for a skill you aim with the crosshair the circle is an estimate of where it lands. You set how long a frame stays.
 
 **Your group**
 - **Group burst:** the leader calls it with the call key, everyone sees ATTENTION - GROUP BURST, and everyone's own skills are timed to land together. The call waits for the longest combo in the group and always runs to its end, also when the leader presses nothing.
+- **Stack ring:** the burst leader switches on a ring on the ground around themselves that the whole group sees: it shows how close everyone has to stay. For each player it is green inside and gold outside; the leader sets the radius.
 - **Leader beam:** a tall beam on the burst leader's position, built like the one of RdK Group Tool, and a small arrow above their head that shows through walls.
 - **Crew plans:** in the planner the leader plans every member's bars and timings, also ahead of time for players who are not in the group, and shares them with one button. A member types `/topg bars` to set up the planned bars: owned skills are slotted at once, and for the rest the game's free respec opens.
 - **Group frames:** a slim row for each member that takes the place of the game's own group frames: the name and the health as a red bar that flashes below 30%, and under it two fine lines for stamina and magicka. The size can be set, and the game's own frames can be kept.
@@ -23,6 +25,7 @@ An Elder Scrolls Online addon for PvP groups: keep your buffs up, and make all b
 - **Negate warning:** IN NEGATE for as long as you stand in a Negate, OUT OF NEGATE when you have left it.
 - **Pull sets:** a list that shows when each enemy's Rush of Agony (8 seconds) or Dark Convergence (25 seconds) can pull again.
 - **Markers:** one of the game's target markers over an enemy who wears a pull set, set the first time your crosshair touches them.
+- **Kill target:** an enemy Sorcerer who goes through you with Streak is named, told to the group and marked the first time a crosshair touches them.
 - **Stun list:** the enemies your group has stunned, feared or knocked down, each with the time until they can be stunned again, and on top how many of them can be stunned right now. An estimate from your own group's crowd control: the game shows no addon an enemy's immunity or position.
 
 **Look and checks**
@@ -76,6 +79,7 @@ In the game, `/topg update` opens the download page, and the chat tells you when
 | `/topg dump` | Save every effect on you and your group members (for a bug report) |
 | `/topg update` | Open the download page of the newest version |
 | `/topg solo` | Show or hide the lists while you are alone |
+| `/topg stack` | Burst leader: the stack ring on or off |
 
 ## Status
 
@@ -83,9 +87,9 @@ Buff warnings and burst timing have run in the live game. The combo planner and 
 
 Everything added since 2.7.0 (planned bars, the skill tree and search for your own character, the potion list, crowd control, the enemy warnings, markers, colors) is tested in simulation only and has not run in the live game yet. The block warning and the Negate warning find their triggers the way the addon Block Pooky does.
 
-Versions can be mixed in one group: burst calls work with 2.2.0 and newer. The leader hand-over needs 2.4.0, the group lists 2.5.0, group builds and bar positions in crew plans 2.6.0, planned bars 2.7.0, crowd control and the Rush of Agony warning from the group 2.10.0, the Dark Convergence warning from the group 2.11.0, a brewed immovability potion and the stun list 2.12.0, the potion cooldown 2.13.0, the notice about a newer version 2.14.0, stamina and magicka in the group frames 2.15.0. The potion list reads the group directly and needs nothing from the members.
+Versions can be mixed in one group: burst calls work with 2.2.0 and newer. The leader hand-over needs 2.4.0, the group lists 2.5.0, group builds and bar positions in crew plans 2.6.0, planned bars 2.7.0, crowd control and the Rush of Agony warning from the group 2.10.0, the Dark Convergence warning from the group 2.11.0, a brewed immovability potion and the stun list 2.12.0, the potion cooldown 2.13.0, the notice about a newer version 2.14.0, stamina and magicka in the group frames 2.15.0, the kill target and the stack ring 2.19.0. The potion list reads the group directly and needs nothing from the members.
 
-The LibGroupBroadcast protocol IDs 497 to 507 are not reserved yet, so another addon could in theory use the same ones.
+The LibGroupBroadcast protocol IDs 497 to 509 are not reserved yet, so another addon could in theory use the same ones.
 
 ## Disclaimer
 

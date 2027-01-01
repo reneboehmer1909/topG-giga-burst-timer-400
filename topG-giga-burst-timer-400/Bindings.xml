@@ -13,6 +13,9 @@
             <Action name="DKP_SOLO_LISTS">
                 <Down>DKPerfect.ToggleSolo()</Down>
             </Action>
+            <Action name="DKP_STACK_RING">
+                <Down>DKPerfect.ToggleStack()</Down>
+            </Action>
         </Category>
     </Layer>
 </Bindings>

@@ -7,7 +7,7 @@
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
 -- build is the AddOnVersion of the manifest: the number the group compares to tell who has a newer version.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.16.0", build = 2160,
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.19.0", build = 2190,
     url = "https://github.com/reneboehmer1909/topG-giga-burst-timer-400/releases/latest" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
@@ -130,7 +130,13 @@ DK.defaults = {
     agonyShow = true,     -- when each enemy's Rush of Agony can pull again
     agonyMark = true,     -- the game's target marker on an enemy whose Rush of Agony was seen
     negateWarn = true,    -- big text while I stand in a Negate
+    killMark = true,      -- an enemy Sorcerer who streaks through us becomes the kill target
     stunShow = true,      -- which enemies my group has stunned, and when they can be stunned again
+    area = {},            -- skill name -> true: its area gets a green frame on the ground
+    areaSecs = 0,         -- seconds a frame is shown; 0 = as long as the skill lasts
+    stackOn = false,      -- as burst leader: a ring around me for the whole group
+    stackRadius = 8,      -- its radius in metres
+    stackSee = true,      -- show me the burst leader's stack ring
     ultBar = "auto",      -- auto | front | back: the ultimate the group sees
     barsX = 0, barsY = 300,
 }
@@ -1195,6 +1201,7 @@ function DK.Test()
     DK.AgonyPreview()
     DK.StunPreview()
     DK.FramesPreview()
+    DK.AreaPreview()
     if plan or next(loc) then Msg("Test: buff warnings for 4 s and a practice burst. Press each skill when its key flashes green.")
     else Msg("|cFF9900Nothing to test yet:|r none of the skills in your setup are on your bars. Type /topg plan to choose them.") end
 end
@@ -1326,12 +1333,13 @@ local function Slash(arg)
     elseif cmd == "dump" then DK.DumpEffects()
     elseif cmd == "update" then DK.OpenUpdate()
     elseif cmd == "solo" then DK.ToggleSolo()
+    elseif cmd == "stack" then DK.ToggleStack()
     elseif cmd == "crew" and rest == "load" then DK.LoadCrew()
     elseif cmd == "crew" and rest == "share" then DK.ShareCrew()
     elseif cmd == "crew" and rest == "off" then DK.LeaveCrewPlan()
     elseif cmd == "crew" and rest:match("^add%s") then DK.AddCrew(rest:sub(5))
     else
-        Msg("/topg opens the settings, /topg plan the combo planner (skills and timings). Also: /topg status, test, move, check (lists in the chat why a warning or a bar did not come), dump (saves every effect on you and your group for a bug report), update (opens the download page), solo (the lists also while you are alone), reset (forget measured hit times)")
+        Msg("/topg opens the settings, /topg plan the combo planner (skills and timings). Also: /topg status, test, move, check (lists in the chat why a warning or a bar did not come), dump (saves every effect on you and your group for a bug report), update (opens the download page), solo (the lists also while you are alone), stack (leader: the stack ring on or off), reset (forget measured hit times)")
         Msg("Group: /topg lead (I am the burst leader), /topg crown (give the lead back), /topg call, /topg grouptest, /topg builds")
         Msg("Crew plan: /topg plan (leader: plan everyone), /topg crew load, /topg crew add @name, /topg crew share, /topg crew off (back to my own setup), /topg bars (set up my bars as the leader planned)")
     end
@@ -1464,6 +1472,7 @@ local function OnLoaded(_, addon)
     DK.BuildAgony()
     DK.BuildStun()
     DK.BuildFrames()
+    DK.BuildArea()
     DK.InitGroup()
     if DK.BuildSettings then DK.BuildSettings() end
 
@@ -1501,4 +1510,5 @@ end
 
 ZO_CreateStringId("SI_BINDING_NAME_DKP_CALL_BURST", "Call group burst (countdown)")
 ZO_CreateStringId("SI_BINDING_NAME_DKP_SOLO_LISTS", "Show or hide the lists while alone")
+ZO_CreateStringId("SI_BINDING_NAME_DKP_STACK_RING", "Stack ring around me on or off (burst leader)")
 EM:RegisterForEvent(DK.name, EVENT_ADD_ON_LOADED, OnLoaded)

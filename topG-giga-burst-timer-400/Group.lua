@@ -406,6 +406,7 @@ function DK.UpdateGroup(now)
     DK.UpdateAgony(now)
     DK.UpdateStun(now)
     DK.UpdateFrames(now)
+    DK.UpdateArea(now)
     UpdateBeacon(now)
 end
 
@@ -416,7 +417,7 @@ function DK.InitGroup()
         local ok, result, handler = pcall(function()
             local handler = LGB:RegisterHandler(DK.name)
             handler:SetDisplayName(DK.addon)
-            handler:SetDescription("Shares the moment the group burst should land, everyone's ultimate, crowd control, potion cooldown, stamina and magicka, pulls by enemy sets, stunned enemies and, on request, SuperStar builds.")
+            handler:SetDescription("Shares the moment the group burst should land, everyone's ultimate, crowd control, potion cooldown, stamina and magicka, pulls by enemy sets, kill targets, stunned enemies, the leader's stack ring and, on request, SuperStar builds.")
             local p = handler:DeclareProtocol(PROTOCOL_ID, PROTOCOL_NAME)
             p:AddField(LGB.CreateNumericField("kind", { minValue = 0, maxValue = 3 }))
             p:AddField(LGB.CreateNumericField("id", { minValue = 0, maxValue = 7 }))
@@ -439,6 +440,8 @@ function DK.InitGroup()
             if not stunOk then protocolError = tostring(stunError) end
             local framesOk, framesError = pcall(DK.InitFrames, LGB, handler)
             if not framesOk then protocolError = tostring(framesError) end
+            local areaOk, areaError = pcall(DK.InitArea, LGB, handler)
+            if not areaOk then protocolError = tostring(areaError) end
         end
     end
 
