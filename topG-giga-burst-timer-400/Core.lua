@@ -6,7 +6,9 @@
 -- In a group the leader shares the impact moment and everyone counts back from it.
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.13.0" }
+-- build is the AddOnVersion of the manifest: the number the group compares to tell who has a newer version.
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.14.0", build = 2140,
+    url = "https://github.com/reneboehmer1909/topG-giga-burst-timer-400/releases/latest" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
 local floor, max, min, abs = math.floor, math.max, math.min, math.abs
@@ -22,6 +24,26 @@ DK.color = {
 local COLOR_GROUPS = { good = { "good", "now", "pop" }, warn = { "warn", "ready" }, alarm = { "alarm", "late" }, beam = { "beam" } }
 local COLOR_BASE = {}
 for key, c in pairs(DK.color) do COLOR_BASE[key] = { c[1], c[2], c[3] } end
+
+-- 2140 -> "2.14.0"
+function DK.VersionText(build) return string.format("%d.%d.%d", floor(build / 1000), floor(build % 1000 / 10), build % 10) end
+
+-- An addon cannot reach the internet or write files, so it cannot update itself. It can open the
+-- download page in the browser; the game asks before it does.
+function DK.OpenUpdate()
+    RequestOpenUnsafeURL(DK.url)
+end
+
+-- For the settings: my version, and whether a group member has a newer one.
+function DK.UpdateText()
+    local text = "Version " .. DK.version
+    if DK.newest then
+        return text .. "  -  |cFFC832version " .. DK.VersionText(DK.newest) .. " is out|r (a group member has it). "
+            .. "Press the button to open the download page, or run update-addon.bat from it with the game closed."
+    end
+    return text .. ". The addon cannot update itself: the game lets no addon reach the internet. It tells you here and in the chat "
+        .. "when a group member has a newer version."
+end
 
 -- Colour code for a text, like "33FF33".
 function DK.Hex(c) return string.format("%02X%02X%02X", floor(c[1] * 255 + 0.5), floor(c[2] * 255 + 0.5), floor(c[3] * 255 + 0.5)) end
@@ -77,7 +99,7 @@ DK.defaults = {
     buildShare = true,    -- the group may load my SuperStar build
     ultShow = true,       -- list of everyone's ultimate
     barsShow = true,      -- a bar for every combo that is running
-    potShow = false,      -- everyone's potion of immovability (for the leader)
+    potList = true,       -- everyone's potion cooldown and potion of immovability
     ccList = true,        -- everyone's crowd control and immunity
     agonyWarn = true,     -- big BLOCK when an enemy's Rush of Agony pulls
     agonyShow = true,     -- when each enemy's Rush of Agony can pull again
@@ -1276,12 +1298,13 @@ local function Slash(arg)
     elseif cmd == "bars" then DK.SetUpBars()
     elseif cmd == "check" or cmd == "agony" then DK.AgonyDebug()
     elseif cmd == "dump" then DK.DumpEffects()
+    elseif cmd == "update" then DK.OpenUpdate()
     elseif cmd == "crew" and rest == "load" then DK.LoadCrew()
     elseif cmd == "crew" and rest == "share" then DK.ShareCrew()
     elseif cmd == "crew" and rest == "off" then DK.LeaveCrewPlan()
     elseif cmd == "crew" and rest:match("^add%s") then DK.AddCrew(rest:sub(5))
     else
-        Msg("/topg opens the settings, /topg plan the combo planner (skills and timings). Also: /topg status, test, move, check (lists in the chat why a warning or a bar did not come), dump (saves every effect on you and your group for a bug report), reset (forget measured hit times)")
+        Msg("/topg opens the settings, /topg plan the combo planner (skills and timings). Also: /topg status, test, move, check (lists in the chat why a warning or a bar did not come), dump (saves every effect on you and your group for a bug report), update (opens the download page), reset (forget measured hit times)")
         Msg("Group: /topg lead (I am the burst leader), /topg crown (give the lead back), /topg call, /topg grouptest, /topg builds")
         Msg("Crew plan: /topg plan (leader: plan everyone), /topg crew load, /topg crew add @name, /topg crew share, /topg crew off (back to my own setup), /topg bars (set up my bars as the leader planned)")
     end

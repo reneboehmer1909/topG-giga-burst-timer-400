@@ -27,6 +27,7 @@ An Elder Scrolls Online addon for PvP groups: keep your buffs up, and make all b
 **Look and checks**
 - **Colors:** the colors of everything on screen can be chosen: good, attention, warning and the leader beam.
 - **Check:** `/topg check` lists in the chat what the game reports, to find out why a warning or a bar did not come. `/topg dump` saves every effect on you and your group for a bug report.
+- **Updates:** the addon tells you in the chat when a group member has a newer version, and `/topg update` opens the download page. It cannot update itself: the game lets no addon reach the internet. `update-addon.bat` does it for you outside the game.
 
 Works with any class and any skills. The default setup is a Dragonknight combo.
 
@@ -40,6 +41,15 @@ Works with any class and any skills. The default setup is a Dragonknight combo.
 4. Restart ESO. Type `/topg plan` to set up your skills and `/topg` for the settings.
 
 The addon needs all four: LibAddonMenu-2.0, LibGroupBroadcast, LibDebugLogger and SuperStar. If one is missing, the game does not load the addon and names the missing one under Add-Ons.
+
+## Update
+
+An addon cannot update itself from inside the game. Two ways to get the newest version:
+
+- Download `update-addon.bat` from the [latest release](../../releases/latest), close the game (or log out to the character list) and double-click it. It compares your version with the newest release, downloads it and replaces the addon folder. Your settings are kept. The libraries and SuperStar are not touched; keep them up to date with Minion.
+- Or download the zip again and unzip it over the old folder.
+
+In the game, `/topg update` opens the download page, and the chat tells you when a group member has a newer version than you.
 
 ## Commands
 
@@ -62,6 +72,7 @@ The addon needs all four: LibAddonMenu-2.0, LibGroupBroadcast, LibDebugLogger an
 | `/topg bars` | Member: set up the skill bars your leader planned |
 | `/topg check` | List in the chat what the game reports and what the group tells |
 | `/topg dump` | Save every effect on you and your group members (for a bug report) |
+| `/topg update` | Open the download page of the newest version |
 
 ## Status
 
@@ -69,9 +80,9 @@ Buff warnings and burst timing have run in the live game. The combo planner and 
 
 Everything added since 2.7.0 (planned bars, the skill tree and search for your own character, the potion list, crowd control, the enemy warnings, markers, colors) is tested in simulation only and has not run in the live game yet. The block warning and the Negate warning find their triggers the way the addon Block Pooky does.
 
-Versions can be mixed in one group: burst calls work with 2.2.0 and newer. The leader hand-over needs 2.4.0, the group lists 2.5.0, group builds and bar positions in crew plans 2.6.0, planned bars 2.7.0, crowd control and the Rush of Agony warning from the group 2.10.0, the Dark Convergence warning from the group 2.11.0, a brewed immovability potion and the stun list 2.12.0, the potion cooldown 2.13.0. The potion list reads the group directly and needs nothing from the members.
+Versions can be mixed in one group: burst calls work with 2.2.0 and newer. The leader hand-over needs 2.4.0, the group lists 2.5.0, group builds and bar positions in crew plans 2.6.0, planned bars 2.7.0, crowd control and the Rush of Agony warning from the group 2.10.0, the Dark Convergence warning from the group 2.11.0, a brewed immovability potion and the stun list 2.12.0, the potion cooldown 2.13.0, the notice about a newer version 2.14.0. The potion list reads the group directly and needs nothing from the members.
 
-The LibGroupBroadcast protocol IDs 497 to 505 are not reserved yet, so another addon could in theory use the same ones.
+The LibGroupBroadcast protocol IDs 497 to 506 are not reserved yet, so another addon could in theory use the same ones.
 
 ## Disclaimer
 

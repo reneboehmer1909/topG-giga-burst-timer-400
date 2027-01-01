@@ -39,6 +39,10 @@ local potTeam = {}          -- name -> { readyAt, total }: what that member told
 local potMine = { readyAt = 0, total = POTION_CD }
 local potSent = {}          -- what the group last heard from me: readyAt
 local potQueued             -- my message while it waits in LibGroupBroadcast
+-- Everyone tells the group their version once, so that whoever is behind learns that there is a newer one.
+local VERSION_PROTOCOL_ID, VERSION_PROTOCOL_NAME = 506, "DKPerfectVersion"
+local verProtocol           -- nil if LibGroupBroadcast is missing
+local verTold = false       -- the group has heard my version since the last change of members
 local POT_PAUSE = 20000     -- this long out of combat: the next fight is counted from zero
 local potName               -- the buff's name in the language of the game, false if unknown
 local pots = {}             -- name -> { up = ms with the potion, all = ms counted } in this fight
@@ -370,6 +374,8 @@ end
 -- Numbers between 3 and 30 in a text: the seconds of an immunity. The other effects of a potion
 -- run for 40 seconds and more, and what it restores is counted in thousands.
 local function Seconds(text, least)
+    -- The game writes its numbers in colour: "for |cffffff10.4|r seconds".
+    text = text:gsub("|c%x%x%x%x%x%x", " "):gsub("|r", " ")
     for number in text:gmatch("%d+[%.,]?%d*") do
         local n = tonumber((number:gsub(",", ".")))
         if n and n >= 3 and n <= 30 and (not least or n < least) then least = n end
@@ -461,6 +467,23 @@ local function SharePotion(now)
     end
 end
 
+local function ShareVersion()
+    if verTold or not verProtocol or not IsUnitGrouped("player") or IsUnitInCombat("player")
+        or (verProtocol.IsEnabled and not verProtocol:IsEnabled()) then return end
+    if verProtocol:Send({ build = DK.build }) then verTold = true end
+end
+
+local function OnVersion(tag, data)
+    if AreUnitsEqual(tag, "player") then return end
+    if data.build > DK.build and data.build > (DK.newest or 0) then
+        DK.newest = data.build
+        DK.Msg("|cFFC832A newer version of this addon is out: " .. DK.VersionText(data.build) .. "|r (you have " .. DK.version .. ", "
+            .. GetUnitDisplayName(tag) .. " has the new one). Type |cFFC832/topg update|r to open the download page.")
+        if DK.RefreshSettings then DK.RefreshSettings() end
+    end
+end
+DK.OnVersionData = OnVersion
+
 local function OnPotion(tag, data)
     if AreUnitsEqual(tag, "player") then return end
     local name, now = GetUnitDisplayName(tag), GetGameTimeMilliseconds()
@@ -547,7 +570,7 @@ local function DrawPots(now)
         end
         r.row:SetHidden(false)
     end
-    if DK.sv.potShow and not DK.moving then
+    if DK.sv.potList and not DK.moving then
         if preview then
             Add("You", 9, 0.7, 41, false, 38000, 45000)
             Add("Member 2", 3, 0.25, 38, false, 12000, 45000)
@@ -969,6 +992,7 @@ end
 function DK.UpdateTeam(now, busy)
     UpdateSending(now, busy)
     SharePotion(now)
+    ShareVersion()
     if preview and now > preview then preview, drawnAt = nil, -1e9 end
     if not IsUnitGrouped("player") then
         for name, m in pairs(team) do
@@ -986,10 +1010,10 @@ function DK.UpdateTeam(now, busy)
         local dt = min(1000, now - drawnAt)
         drawnAt = now
         DrawUlts(now)
-        if DK.sv.potShow then CountPots(now, dt) end
-        if DK.sv.potShow or potsDrawn then
+        if DK.sv.potList then CountPots(now, dt) end
+        if DK.sv.potList or potsDrawn then
             DrawPots(now)
-            potsDrawn = DK.sv.potShow
+            potsDrawn = DK.sv.potList
         end
     end
 end
@@ -1016,9 +1040,15 @@ function DK.InitTeam(LGB, handler)
     q:OnData(OnPotion)
     assert(q:Finalize({ isRelevantInCombat = true, replaceQueuedMessages = true }), "potion protocol not accepted")
     potProtocol = q
+    -- And the version. Only outside combat: it is never urgent.
+    local v = handler:DeclareProtocol(VERSION_PROTOCOL_ID, VERSION_PROTOCOL_NAME)
+    v:AddField(LGB.CreateNumericField("build", { minValue = 0, maxValue = 65535, trimValues = true }))
+    v:OnData(OnVersion)
+    assert(v:Finalize({ isRelevantInCombat = false, replaceQueuedMessages = true }), "version protocol not accepted")
+    verProtocol = v
     -- New members and a fresh login should not wait for my ultimate to change,
     -- and they learn that I report my crowd control.
-    local function Again() sent.ult, ccSent.kind, potSent.readyAt = nil, false, nil end
+    local function Again() sent.ult, ccSent.kind, potSent.readyAt, verTold = nil, false, nil, false end
     EM:RegisterForEvent(DK.name .. "Team", EVENT_GROUP_MEMBER_JOINED, Again)
     EM:RegisterForEvent(DK.name .. "Team", EVENT_PLAYER_ACTIVATED, Again)
 end
