@@ -18,10 +18,12 @@ Works with any class and any skills. The default setup is a Dragonknight combo.
 
 ## Install
 
-1. Download the zip from the [latest release](../../releases/latest).
+1. From the [latest release](../../releases/latest), download `topG-giga-burst-timer-400-with-libraries.zip`. It holds the addon and the three libraries LibAddonMenu-2.0, LibGroupBroadcast and LibDebugLogger. (`topG-giga-burst-timer-400.zip` is the addon alone.)
 2. Unzip it into `Documents\Elder Scrolls Online\live\AddOns`.
-3. Install [LibAddonMenu-2.0](https://www.esoui.com/downloads/info7-LibAddonMenu.html) (needed), and for everything in a group LibGroupBroadcast and LibDebugLogger. SuperStar is only needed for the group builds window.
+3. Install [SuperStar](https://www.esoui.com/downloads/info3648-SuperStar-SeasonalUpdate.html), best with Minion, which adds SuperStar's own libraries. SuperStar is not in the zip because its licence does not allow passing it on.
 4. Restart ESO. Type `/topg plan` to set up your skills and `/topg` for the settings.
+
+The addon needs all four: LibAddonMenu-2.0, LibGroupBroadcast, LibDebugLogger and SuperStar. If one is missing, the game does not load the addon and names the missing one under Add-Ons.
 
 ## Commands
 

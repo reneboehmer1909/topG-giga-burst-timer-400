@@ -6,7 +6,7 @@
 -- In a group the leader shares the impact moment and everyone counts back from it.
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.6.1" }
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.6.2" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
 local floor, max, min, abs = math.floor, math.max, math.min, math.abs
@@ -1155,11 +1155,11 @@ function DK.Libraries()
         return name .. ": " .. (loaded and "|c33FF33installed|r" or "|cFF9900missing|r") .. " - " .. what
     end
     return table.concat({
-        "Libraries this addon uses (get them from esoui.com or with Minion):",
-        Line("LibAddonMenu-2.0", LibAddonMenu2 ~= nil, "needed, for this menu"),
-        Line("LibGroupBroadcast", LibGroupBroadcast ~= nil, "for everything in a group: burst calls, crew plans, ultimates, combo bars"),
-        Line("LibDebugLogger", LibDebugLogger ~= nil, "needed by LibGroupBroadcast"),
-        Line("SuperStar", type(SuperStar) == "table" and SuperStar.fetchShareLink ~= nil, "only for the group builds window"),
+        "Addons this one needs (get them from esoui.com or with Minion). The game lists them under Add-Ons as well:",
+        Line("LibAddonMenu-2.0", LibAddonMenu2 ~= nil, "this menu"),
+        Line("LibGroupBroadcast", LibGroupBroadcast ~= nil, "everything in a group: burst calls, crew plans, ultimates, combo bars"),
+        Line("LibDebugLogger", LibDebugLogger ~= nil, "used by LibGroupBroadcast"),
+        Line("SuperStar", type(SuperStar) == "table" and SuperStar.fetchShareLink ~= nil, "the group builds window"),
     }, "\n")
 end
 
