@@ -145,7 +145,8 @@ function DK.BuildSettings()
         Dynamic(ownDrops, { type = "dropdown", name = "Burst leader", reference = "DKPerfectLeader", scrollable = 15,
             tooltip = "Who starts the burst. Without a choice it is the group crown. Choosing yourself tells your whole group.",
             getFunc = DK.LeaderChoice, setFunc = function(v) DK.SetLeader(v) end }, DK.LeaderChoices),
-        Check("Red beacon above the leader", "A red arrow in the world, visible through walls. Without a chosen leader it only shows in PvP zones.", "beacon"),
+        Check("Beam over the leader", "A tall beam in the world on the burst leader's position, as in RdK Group Tool, and a small arrow above their head. "
+            .. "Not shown for yourself. Without a chosen leader it only shows in PvP zones. Its color is under Colors.", "beacon"),
         Check("Join the leader's bursts", "The big ATTENTION - GROUP BURST and flashing keys when the leader calls.", "joinCalls"),
         { type = "description", text = "As leader you call a group burst with the call key only: set it under Controls > Keybindings > " .. DK.addon
             .. " (or type /topg call). Your own skills never call the group, so you can use them freely." },
@@ -169,8 +170,9 @@ function DK.BuildSettings()
         Color("Good", "Ready, on time, immune, \"press now\" and the group burst call. Standard: green.", "good"),
         Color("Attention", "Not ready, late, in crowd control, BLOCK and \"get ready\". Standard: gold.", "warn"),
         Color("Warning", "A buff that is running out, and a press that was far too early or too late. Standard: red and orange.", "alarm"),
-        { type = "button", name = "Standard colors", tooltip = "Sets all three back to green, gold and red.", func = function()
-            DK.SetColor("good") DK.SetColor("warn") DK.SetColor("alarm")
+        Color("Leader beam", "The beam and the arrow over the burst leader. Standard: blue.", "beam"),
+        { type = "button", name = "Standard colors", tooltip = "Sets all four back to green, gold, red and blue.", func = function()
+            DK.SetColor("good") DK.SetColor("warn") DK.SetColor("alarm") DK.SetColor("beam")
             DK.RefreshSettings()
         end },
     }
@@ -204,11 +206,12 @@ function DK.BuildSettings()
             .. "- Combo planner: skills, press order and timings in one window (/topg plan)\n\n"
             .. "Your group\n"
             .. "- Group burst: the leader calls it, and everyone's damage lands in the same moment\n"
+            .. "- Leader beam: a tall beam and an arrow over the burst leader\n"
             .. "- Crew plans: the leader plans bars and timings for every member (/topg bars sets up yours)\n"
             .. "- Ultimates: everyone's ultimate and how full it is\n"
             .. "- Combo bars: a bar for every burst combo that is running\n"
             .. "- Crowd control: who is stunned or feared and who is immune, with bars that run down\n"
-            .. "- Immovable potions: time left for every member, and how much of the fight it was up\n"
+            .. "- Potions: for every member whether the next potion is ready, and how long a potion of immovability still runs\n"
             .. "- Group builds: everyone's SuperStar build (/topg builds)\n\n"
             .. "The enemies\n"
             .. "- Block warning: a big BLOCK when an enemy pulls or charges\n"
@@ -223,14 +226,15 @@ function DK.BuildSettings()
 
     local teamMenu = {
         { type = "description", text = "Small lists for the whole group: everyone's ultimate, a bar for every burst combo that is running, "
-            .. "everyone's immovable potion and everyone's crowd control. The first two show the members who have this addon in version 2.5.0 or newer. "
+            .. "everyone's potions and everyone's crowd control. The first two show the members who have this addon in version 2.5.0 or newer. "
             .. "Drag them with \"Move windows\"." },
         Check("Show everyone's ultimate", "Each member's ultimate and how full it is. Green means ready.", "ultShow"),
         Check("Show a bar for every combo", "A bar appears when a member starts their burst combo and runs out at the moment their damage lands. "
             .. "The white line is the group's moment. Green lands with the group; gold with +0.4 lands 0.4 s after it, so that player can still adjust.", "barsShow"),
-        Check("Show everyone's immovable potion", "For the leader: every member's potion of immovability. The bar and the seconds show how long it still runs, "
-            .. "the percentage how much of the fight it was up. Green: up. Gold: not up. Grey: dead or too far away to see. "
-            .. "It is read from the group directly, so the members need no addon.", "potShow"),
+        Check("Show everyone's potions", "For the leader, one row for each member. The flask shows the next potion: full and green means ready, "
+            .. "filling up in gold with the seconds means on cooldown. Behind it the potion of immovability: a bar and the seconds while it runs, "
+            .. "and the percentage of the fight it was up. Each member's own addon tells when they drink, so they need version 2.13.0 or newer; "
+            .. "a grey empty flask means that member's addon does not tell.", "potShow"),
         Check("Show everyone's crowd control", "Who is stunned, feared or otherwise out of control, and who is immune, each with a bar that runs down. "
             .. "Gold: in crowd control. Green: immune (after breaking free, or by an immovable potion). White: not immune. Grey: dead or too far away. "
             .. "A member is only shown reliably if they have this addon in version 2.10.0 or newer themselves, with sharing switched on. "

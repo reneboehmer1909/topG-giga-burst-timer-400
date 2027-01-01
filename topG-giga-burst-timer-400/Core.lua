@@ -6,7 +6,7 @@
 -- In a group the leader shares the impact moment and everyone counts back from it.
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.12.0" }
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.13.0" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
 local floor, max, min, abs = math.floor, math.max, math.min, math.abs
@@ -17,8 +17,9 @@ DK.color = {
     good = { 0.2, 1, 0.2 }, now = { 0.1, 1, 0.1 }, pop = { 0.2, 1, 0.35 },  -- ready, on time, immune, press now, the burst call
     warn = { 1, 0.784, 0.196 }, ready = { 1, 0.867, 0 },                   -- not ready, late, in crowd control, BLOCK, get ready
     alarm = { 1, 0.1, 0.05 }, late = { 1, 0.6, 0 },                        -- a buff is running out, far too early or late
+    beam = { 0, 0.5, 1 },                                                  -- the beam and the arrow over the leader
 }
-local COLOR_GROUPS = { good = { "good", "now", "pop" }, warn = { "warn", "ready" }, alarm = { "alarm", "late" } }
+local COLOR_GROUPS = { good = { "good", "now", "pop" }, warn = { "warn", "ready" }, alarm = { "alarm", "late" }, beam = { "beam" } }
 local COLOR_BASE = {}
 for key, c in pairs(DK.color) do COLOR_BASE[key] = { c[1], c[2], c[3] } end
 

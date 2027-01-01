@@ -314,38 +314,43 @@ function DK.GroupTest()
 end
 
 ---------------------------------------------------------------------------
--- Beacon
+-- Beam over the leader
 ---------------------------------------------------------------------------
+-- Built the way RdK Group Tool builds its beam over the crown, because that one is known to work in
+-- the game: a top level window with a 3D render space and nothing else; in it a texture 1 metre wide
+-- and 256 metres high that stands on the leader's position, uses the depth buffer and always faces
+-- the camera. Its picture is white and soft towards the sides, stored the same way as RdK's.
+-- The small arrow above the leader's head is this addon's own: it shows through walls.
 local world, beam, arrow
 local ART = DK.addon .. "/art/"
+local BEAM_W, BEAM_H = 1, 256
 local HEAD_CM = 260             -- height of the arrow tip above the ground
 
-local function NewWorldTexture(file)
+local function NewWorldTexture(file, usesDepth)
     local t = WM:CreateControl(nil, world, CT_TEXTURE)
     t:Create3DRenderSpace()
     t:SetTexture(ART .. file)
-    t:SetColor(1, 0.05, 0.02, 1)
-    t:Set3DRenderSpaceUsesDepthBuffer(false)    -- visible through walls and players
+    t:SetDrawLevel(3)
     t:SetHidden(true)
+    t:Set3DRenderSpaceUsesDepthBuffer(usesDepth)
     return t
 end
 
 local function BuildBeacon()
     world = WM:CreateTopLevelWindow(DK.name .. "World")
-    world:SetAnchorFill(GuiRoot)
-    world:SetMouseEnabled(false)
-    world:SetDrawLayer(DL_BACKGROUND)
-    world:SetDrawTier(DT_LOW)
     world:Create3DRenderSpace()
-    local fragment = ZO_SimpleSceneFragment:New(world)
-    HUD_SCENE:AddFragment(fragment)
-    HUD_UI_SCENE:AddFragment(fragment)
-    beam, arrow = NewWorldTexture("beam.dds"), NewWorldTexture("arrow.dds")
+    world:SetDrawTier(DT_LOW)
+    world:SetDrawLayer(DL_BACKGROUND)
+    world:SetDrawLevel(0)
+    beam = NewWorldTexture("beam.dds", true)
+    beam:Set3DLocalDimensions(BEAM_W, BEAM_H)
+    arrow = NewWorldTexture("arrow.dds", false)
+    DK.ui.beam, DK.ui.arrow = beam, arrow
 end
 
 local function UpdateBeacon(now)
     local tag = DK.sv.beacon and DK.LeaderTag()
-    -- Without a chosen leader the crown only gets a beacon where group bursts happen.
+    -- Without a chosen leader the crown only gets a beam where group bursts happen.
     if tag and not leaderName and not (IsPlayerInAvAWorld() or IsActiveWorldBattleground()) then tag = nil end
     local show = tag and not AreUnitsEqual(tag, "player") and IsUnitOnline(tag)
         and GetUnitZoneIndex(tag) == GetUnitZoneIndex("player") and IsGroupMemberInSameInstanceAsPlayer(tag)
@@ -358,19 +363,22 @@ local function UpdateBeacon(now)
     arrow:SetHidden(not show)
     if not show then return end
 
+    local c = DK.color.beam
+    local heading = GetPlayerCameraHeading()
+    if heading > math.pi then heading = heading - 2 * math.pi end
+    -- The beam: on the leader's position, half of it under the ground, like RdK's.
+    beam:SetColor(c[1], c[2], c[3], 0.75)
+    beam:Set3DRenderSpaceOrigin(WorldPositionToGuiRender3DPosition(x, y, z))
+    beam:Set3DRenderSpaceOrientation(0, heading, 0)
+    -- The arrow grows with distance so it stays readable across a battlefield, and bobs a little.
     local _, px, _, pz = GetUnitWorldPosition("player")
     local meters = math.sqrt((x - px) ^ 2 + (z - pz) ^ 2) / 100
-    local heading = GetPlayerCameraHeading()
-    -- Grows with distance so it stays readable across a battlefield; bobs a little to catch the eye.
     local size = max(1.6, meters * 0.06)
     local tip = HEAD_CM + 15 * math.sin(now / 200)
+    arrow:SetColor(c[1], c[2], c[3], 1)
     arrow:Set3DLocalDimensions(size, size)
     arrow:Set3DRenderSpaceOrigin(WorldPositionToGuiRender3DPosition(x, y + tip + size * 50, z))
     arrow:Set3DRenderSpaceOrientation(0, heading, 0)
-    local height = 80
-    beam:Set3DLocalDimensions(max(0.8, meters * 0.02), height)
-    beam:Set3DRenderSpaceOrigin(WorldPositionToGuiRender3DPosition(x, y + tip + size * 100 + height * 50, z))
-    beam:Set3DRenderSpaceOrientation(0, heading, 0)
 end
 
 ---------------------------------------------------------------------------
@@ -407,7 +415,7 @@ function DK.InitGroup()
         local ok, result, handler = pcall(function()
             local handler = LGB:RegisterHandler(DK.name)
             handler:SetDisplayName(DK.addon)
-            handler:SetDescription("Shares the moment the group burst should land, everyone's ultimate and crowd control, pulls by enemy sets, stunned enemies and, on request, SuperStar builds.")
+            handler:SetDescription("Shares the moment the group burst should land, everyone's ultimate, crowd control and potion cooldown, pulls by enemy sets, stunned enemies and, on request, SuperStar builds.")
             local p = handler:DeclareProtocol(PROTOCOL_ID, PROTOCOL_NAME)
             p:AddField(LGB.CreateNumericField("kind", { minValue = 0, maxValue = 3 }))
             p:AddField(LGB.CreateNumericField("id", { minValue = 0, maxValue = 7 }))
