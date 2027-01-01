@@ -4,9 +4,6 @@
             <Action name="DKP_CALL_BURST">
                 <Down>DKPerfect.CallBurst()</Down>
             </Action>
-            <Action name="DKP_LEADER_TARGET">
-                <Down>DKPerfect.LeaderFromTarget()</Down>
-            </Action>
         </Category>
     </Layer>
 </Bindings>

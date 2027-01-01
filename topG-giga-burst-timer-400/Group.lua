@@ -6,6 +6,8 @@ local abs, max, floor = math.abs, math.max, math.floor
 -- NOTE: must be reserved on https://wiki.esoui.com/LibGroupBroadcast_IDs before a public release.
 local PROTOCOL_ID, PROTOCOL_NAME = 497, "DKPerfectBurst"
 local CALL, UPDATE, CANCEL, CLAIM = 0, 1, 2, 3
+-- Two notes ride on a CANCEL with a "time left" no real message has. Older versions ignore them.
+local RELEASE, ASK = 20000, 20010     -- "I give the lead back to the crown" / "who leads?"
 
 local protocol          -- nil if LibGroupBroadcast is missing
 local protocolError
@@ -32,7 +34,9 @@ end
 
 function DK.LeaderTag()
     if not IsUnitGrouped("player") then return nil end
-    local tag = leaderName and FindMember(leaderName) or GetGroupLeaderUnitTag()
+    local tag = leaderName and FindMember(leaderName)
+    -- A chosen leader who is offline hands over to the crown until they are back.
+    if not tag or not IsUnitOnline(tag) then tag = GetGroupLeaderUnitTag() end
     if tag == "" then return nil end
     return tag
 end
@@ -48,20 +52,25 @@ local function Remember()
     if DK.RefreshSettings then DK.RefreshSettings() end
 end
 
+local function CanSend() return protocol ~= nil and (not protocol.IsEnabled or protocol:IsEnabled()) end
+
 function DK.SetLeader(name)
     if not IsUnitGrouped("player") then DK.Notice("You are not in a group.") return end
     if not name or name == "" or zo_strlower(name) == "crown" then
+        local mine = iClaimed
         leaderName, iClaimed = nil, false
         Remember()
-        DK.Notice("Burst leader: the group crown.")
+        -- Everyone followed me, so everyone has to hear that the crown leads again.
+        if mine and CanSend() then outbox.claim = { kind = CANCEL, id = 0, code = RELEASE, copies = 2, ends = Now() + 6000 } end
+        DK.Notice("Burst leader: the group crown." .. (mine and CanSend() and " Your group has been told." or ""))
         return
     end
     local tag = FindMember(name)
     if not tag then DK.Notice("Not in your group: " .. name) return end
     if AreUnitsEqual(tag, "player") then DK.ClaimLead() return end
-    leaderName, iClaimed = GetUnitDisplayName(tag), false
-    Remember()
-    DK.Notice("Burst leader (only for you): " .. leaderName)
+    if GetUnitDisplayName(tag) ~= leaderName then
+        DK.Notice(GetUnitDisplayName(tag) .. " has to take the lead on their own PC: Group burst > Burst leader > Me.")
+    end
 end
 
 -- For the settings menu: "crown" or the @name that was chosen.
@@ -75,14 +84,10 @@ function DK.LeaderChoices()
     if not IsUnitGrouped("player") then return texts, values end
     local crown = GetGroupLeaderUnitTag()
     if crown and crown ~= "" then texts[1] = "The group crown (" .. GetUnitDisplayName(crown) .. ")" end
-    for i = 1, GetGroupSize() do
-        local tag = GetGroupUnitTagByIndex(i)
-        local name = tag and GetUnitDisplayName(tag)
-        if name and name ~= "" then
-            texts[#texts + 1] = AreUnitsEqual(tag, "player") and "Me - and tell my group" or name
-            values[#values + 1] = name
-        end
-    end
+    texts[2], values[2] = "Me - and tell my group", GetUnitDisplayName("player")
+    -- Someone else can only take the lead on their own PC; show them once they have.
+    local chosen = DK.LeaderChoice()
+    if chosen ~= "crown" and chosen ~= values[2] then texts[3], values[3] = chosen, chosen end
     return texts, values
 end
 
@@ -96,13 +101,40 @@ function DK.RestoreLeader()
     end
     leaderName = GetUnitDisplayName(tag)
     iClaimed = sv.leaderMine == true and AreUnitsEqual(tag, "player")
-    if iClaimed and protocol then outbox.claim = { kind = CLAIM, id = 0, copies = 2, ends = Now() + 8000 } end
 end
 
-function DK.LeaderFromTarget()
-    local name = GetUnitDisplayName("reticleover")
-    if not name or name == "" then DK.Msg("Aim at a group member first.") return end
-    DK.SetLeader(name)
+-- After a loading screen or a login: someone may have taken the lead meanwhile.
+function DK.AskLeader()
+    if IsUnitGrouped("player") and CanSend() and not outbox.claim then
+        outbox.claim = { kind = CANCEL, id = 0, code = ASK, copies = 1, ends = Now() + 8000 }
+    end
+end
+
+local function CallKeyBound()
+    local ok, bound = pcall(function()
+        local layer, category, action = GetActionIndicesFromName("DKP_CALL_BURST")
+        if not layer then return true end
+        for i = 1, GetMaxBindingsPerAction() do
+            local key = GetActionBindingInfo(layer, category, action, i)
+            if key and key ~= KEY_INVALID and key ~= 0 then return true end
+        end
+        return false
+    end)
+    return not ok or bound
+end
+
+-- One line for the leader when the group cannot follow the way things are set.
+function DK.LeaderHint()
+    if not DK.IsLeader() or not DK.sv.burst then return nil end
+    local plan = DK.Plan()
+    if not plan then return nil end
+    if DK.sv.announce == "key" then
+        if not CallKeyBound() then return "Bind the call key under Controls > Keybindings > " .. DK.addon .. ", or type /topg call." end
+        return nil
+    end
+    local notice = plan.impact - 1100
+    if DK.sv.announce == "second" and plan.order[2] then notice = notice - plan.press[plan.order[2]] end
+    if notice < 2000 then return "Your combo is too short for the group to follow. Use the call key (Group burst > As leader, tell the group)." end
 end
 
 -- Tells the whole group to follow me.
@@ -110,7 +142,7 @@ function DK.ClaimLead()
     if not IsUnitGrouped("player") then DK.Notice("You are not in a group.") return end
     leaderName, iClaimed = GetUnitDisplayName("player"), true
     Remember()
-    if protocol then
+    if CanSend() then
         outbox.claim = { kind = CLAIM, id = 0, copies = 2, ends = Now() + 6000 }
         DK.Notice("You are the burst leader. Your group has been told.")
     else
@@ -138,7 +170,7 @@ local function UpdateOutbox(now)
     end
     lastCooldown = cooldown
     if not m then return end
-    local left = 0
+    local left = m.code or 0
     if m.impact then
         -- One full ping: my press is already ahead of what I see on screen, on the way there and back.
         left = m.impact - now - GetLatency()
@@ -197,7 +229,9 @@ function DK.CallBurst()
     local combo = DK.GetCombo()
     combo.called = true
     DK.Popup("PREPARE BURST", "Start when your first skill flashes", start - DK.sv.leadMs)
-    if IsUnitGrouped("player") then Announce(combo) end
+    if IsUnitGrouped("player") then
+        if CanSend() then Announce(combo) else DK.Msg("|cFF9900Your group is not told.|r " .. DK.GroupStatus()) end
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -212,6 +246,18 @@ end
 
 function DK.OnGroupData(tag, data)
     if AreUnitsEqual(tag, "player") then return end
+    if data.kind == CANCEL and data.left >= RELEASE - 10 then
+        if data.left < ASK then                     -- the sender gives the lead back to the crown
+            if leaderName == GetUnitDisplayName(tag) then
+                leaderName, iClaimed = nil, false
+                Remember()
+                DK.Msg("Burst leader: the group crown.")
+            end
+        elseif iClaimed and CanSend() then          -- someone asks who leads: I do
+            outbox.claim = { kind = CLAIM, id = 0, copies = 2, ends = Now() + 8000 }
+        end
+        return
+    end
     if data.kind == CLAIM then
         local name = GetUnitDisplayName(tag)
         if leaderName ~= name then DK.Msg("Burst leader: |cFFC832" .. name .. "|r") end
@@ -236,6 +282,9 @@ function DK.OnGroupData(tag, data)
             end
         end
     elseif not same then
+        -- Not for me if I am dead or somewhere else.
+        if IsUnitDead("player") or GetUnitZoneIndex(tag) ~= GetUnitZoneIndex("player")
+            or not IsGroupMemberInSameInstanceAsPlayer(tag) then return end
         heard = { id = data.id, impact = impact, updated = data.kind == UPDATE }
         Follow(impact, GetUnitDisplayName(tag))
     else
@@ -290,6 +339,8 @@ end
 
 local function UpdateBeacon(now)
     local tag = DK.sv.beacon and DK.LeaderTag()
+    -- Without a chosen leader the crown only gets a beacon where group bursts happen.
+    if tag and not leaderName and not (IsPlayerInAvAWorld() or IsActiveWorldBattleground()) then tag = nil end
     local show = tag and not AreUnitsEqual(tag, "player") and IsUnitOnline(tag)
         and GetUnitZoneIndex(tag) == GetUnitZoneIndex("player") and IsGroupMemberInSameInstanceAsPlayer(tag)
     local x, y, z
@@ -321,7 +372,8 @@ end
 ---------------------------------------------------------------------------
 function DK.GroupStatus()
     local text
-    if protocol then text = "Group sync: |c33FF33ready|r" .. (protocolError and " (crew plans: |cFF9900error|r " .. protocolError .. ")" or "")
+    if protocol and not CanSend() then text = "Group sync: |cFF9900off|r - turn on \"Allow Sending\" for this addon in the LibGroupBroadcast settings"
+    elseif protocol then text = "Group sync: |c33FF33ready|r" .. (protocolError and " (crew plans: |cFF9900error|r " .. protocolError .. ")" or "")
     elseif protocolError then text = "Group sync: |cFF9900error|r " .. protocolError
     else text = "Group sync: |cFF9900off|r - install and enable the addons LibGroupBroadcast and LibDebugLogger" end
     local tag = DK.LeaderTag()
@@ -359,8 +411,10 @@ function DK.InitGroup()
         end
     end
 
-    EM:RegisterForEvent(DK.name .. "Group", EVENT_GROUP_MEMBER_LEFT, function()
-        if not IsUnitGrouped("player") then
+    EM:RegisterForEvent(DK.name .. "Group", EVENT_GROUP_MEMBER_LEFT, function(_, _, _, isLocalPlayer, _, displayName)
+        -- A leader who leaves is no longer the leader, even if invited again.
+        if isLocalPlayer or not IsUnitGrouped("player")
+            or (leaderName and displayName and zo_strlower(displayName) == zo_strlower(leaderName)) then
             leaderName, iClaimed = nil, false
             Remember()
         elseif DK.RefreshSettings then DK.RefreshSettings() end
@@ -368,7 +422,7 @@ function DK.InitGroup()
     local warned = false
     EM:RegisterForEvent(DK.name .. "Group", EVENT_GROUP_MEMBER_JOINED, function()
         -- New members need to know who leads.
-        if iClaimed and protocol then
+        if iClaimed and CanSend() then
             outbox.claim = { kind = CLAIM, id = 0, copies = 2, ends = Now() + 8000 }
         end
         if not protocol and not warned then

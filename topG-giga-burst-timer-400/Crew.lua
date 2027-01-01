@@ -256,7 +256,7 @@ local function ApplyPlan(from, plan)
     if set.back == index then set.back = nil end
     sv.setups[index] = set
     DK.UseSetup(index)
-    DK.Msg("Crew plan from |cFFC832" .. from .. "|r is active. Your own setups are unchanged.")
+    DK.Msg("Crew plan from |cFFC832" .. from .. "|r is active. Your own setups are unchanged. Type /topg crew off to go back.")
     if #missing > 0 then DK.Msg("|cFF9900Not on your bars:|r " .. table.concat(missing, ", ")) end
     Changed()
     return mask
@@ -299,6 +299,7 @@ DK.CrewMembers = Members
 
 local function CanLead()
     if not protocol then DK.Notice(DK.GroupStatus())
+    elseif protocol.IsEnabled and not protocol:IsEnabled() then DK.Notice("Crew plans are switched off: turn on \"Allow Sending\" for this addon in the LibGroupBroadcast settings.")
     elseif not IsUnitGrouped("player") then DK.Notice("You are not in a group.")
     elseif not DK.IsLeader() then DK.Notice("Only the burst leader can do this. Choose yourself as burst leader under \"Group burst\" (or type /topg lead).")
     elseif IsUnitInCombat("player") then DK.Notice("Not possible in combat.")
@@ -347,9 +348,13 @@ local function OnLoadout(name, tag, words)
     for i = 1, read(4) do refs[i] = read(21) end
     local set = ReadSetup(read)
     local entry = DK.sv.crew[name]
-    -- A plan that already exists is kept; only the list of skills is updated.
-    if not entry or not HasSteps(entry) then entry = { setup = set } DK.sv.crew[name] = entry end
-    entry.refs, entry.class = refs, zo_strformat("<<1>>", GetUnitClass(tag) or "")
+    local class = zo_strformat("<<1>>", GetUnitClass(tag) or "")
+    -- A plan the leader worked on is kept. One that was only loaded, or is for another class, is replaced.
+    if not entry or not HasSteps(entry) or entry.edited == false or (entry.class or class) ~= class then
+        entry = { setup = set, edited = false }
+        DK.sv.crew[name] = entry
+    end
+    entry.refs, entry.class = refs, class
     if jobs[name] and jobs[name].kind == REQUEST then jobs[name] = nil end
     SetState(name, "skills loaded")
 end
@@ -388,7 +393,7 @@ function DK.CrewTiming(name)
     local theirs, mine = entry and DK.Plan(entry.setup), DK.Plan()
     if not theirs then return nil end
     if not mine then return theirs.impact end
-    local notice = mine.impact - 700        -- the message needs about this long
+    local notice = mine.impact - 1100       -- the message can need about this long
     if DK.sv.announce == "key" then notice = notice + DK.sv.leadIn
     elseif DK.sv.announce == "second" and mine.order[2] then notice = notice - mine.press[mine.order[2]] end
     return theirs.impact, notice
@@ -454,7 +459,10 @@ function DK.UpdateCrew(now, busy)
         replyDue = nil
     end
     for name, job in pairs(jobs) do
-        if job.deadline and clock > job.deadline then
+        if not DK.IsLeader() then
+            jobs[name] = nil
+            SetState(name, "|cFF9900stopped - you are no longer the burst leader|r")
+        elseif job.deadline and clock > job.deadline then
             job.deadline = nil
             if job.tries >= TRIES then
                 jobs[name] = nil

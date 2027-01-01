@@ -29,7 +29,7 @@ Works with any class and any skills. The default setup is a Dragonknight combo.
 | `/topg move` | Drag the windows, then click Done |
 | `/topg reset` | Clear measured hit times |
 | `/topg lead` | Become the burst leader |
-| `/topg leader @name` | Follow someone else (only for you) |
+| `/topg crown` | Give the lead back to the group leader |
 | `/topg call` | Call a group burst with a countdown |
 | `/topg grouptest` | See a group burst on your own |
 | `/topg crew load` / `share` | Leader: load skills / send the plans |
@@ -37,7 +37,7 @@ Works with any class and any skills. The default setup is a Dragonknight combo.
 
 ## Status
 
-Buff warnings and burst timing have run in the live game. Group sync, crew plans and the settings menu of 2.3.0 are tested in simulation only. Bug reports are welcome.
+Buff warnings and burst timing have run in the live game. Group sync, crew plans and the settings menu are tested in simulation only. The leader hand-over of 2.4.0 needs 2.4.0 on every member; older versions still receive burst calls. Bug reports are welcome.
 
 The LibGroupBroadcast protocol IDs 497 and 498 are not reserved yet, so another addon could in theory use the same ones.
 

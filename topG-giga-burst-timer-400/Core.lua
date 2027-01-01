@@ -6,7 +6,7 @@
 -- In a group the leader shares the impact moment and everyone counts back from it.
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.3.0" }
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.4.0" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
 local floor, max, min, abs = math.floor, math.max, math.min, math.abs
@@ -32,7 +32,7 @@ DK.defaults = {
     charSetup = {},       -- character id -> setup number
     -- group
     joinCalls = true,
-    announce = "first",   -- first | second | key
+    announce = "key",     -- first | second | key
     leadIn = 2500,        -- head start when the burst is called with the key
     beacon = true,
     crewAccept = true,    -- the burst leader may send me a setup
@@ -240,8 +240,9 @@ end
 local function BuildMoveBar()
     local bar = WM:CreateTopLevelWindow(DK.name .. "MoveBar")
     bar:SetDimensions(620, 118)
-    bar:SetAnchor(TOP, GuiRoot, TOP, 0, 110)
+    bar:SetAnchor(CENTER, GuiRoot, CENTER, 0, 150)
     bar:SetDrawTier(DT_HIGH)
+    bar:SetDrawLevel(10)
     bar:SetMouseEnabled(true)
     bar:SetHidden(true)
     local bg = WM:CreateControl(nil, bar, CT_BACKDROP)
@@ -390,6 +391,7 @@ local function WantFlash(where, color, on)
     end
     if control and not control:IsHidden() then
         wanted[control] = { color = color, on = on }
+        return true
     end
 end
 
@@ -620,7 +622,12 @@ function DK.Plan(other)
 
     local press, hit = { [first] = 0 }, {}
     for _, i in ipairs(list) do hit[i] = Hit(steps[i]) end
-    if target ~= first then press[target] = max(GCD, steps[target].at) end
+    -- A hit target that is not the first skill is pressed at its fixed time,
+    -- or (0 = automatic) so that it lands together with the first skill.
+    if target ~= first then
+        local at = steps[target].at
+        press[target] = at > 0 and max(GCD, at) or max(GCD, hit[first] - hit[target])
+    end
     local impact = press[target] + hit[target]
     for _, i in ipairs(list) do
         local s = steps[i]
@@ -633,11 +640,19 @@ function DK.Plan(other)
         if press[a] ~= press[b] then return press[a] < press[b] end
         return a < b
     end)
+    -- Skills just before the hit target make room, so that it keeps its moment.
+    local pos = 1
+    for n, i in ipairs(list) do if i == target then pos = n end end
+    for n = pos, 3, -1 do
+        local before = list[n - 1]
+        press[before] = min(press[before], press[list[n]] - GCD * max(1, steps[before].count or 1))
+    end
     -- One global cooldown for every press of the skill before.
     for n = 2, #list do
         local before = list[n - 1]
         press[list[n]] = max(press[list[n]], press[before] + GCD * max(1, steps[before].count or 1))
     end
+    impact = press[target] + hit[target]        -- the moment that is really reached
     return { impact = impact, press = press, order = list, target = target, first = first, hit = hit }
 end
 
@@ -782,7 +797,7 @@ local function StepCast(i, castAt)
     combo.casts[i] = combo.casts[i] or castAt
     combo.reps[i] = (combo.reps[i] or 0) + 1
     combo.done[i] = combo.reps[i] >= step.count
-    combo.lastCast, combo.lastStep = castAt, i
+    combo.lastCast, combo.lastStep, combo.stepAt = castAt, i, castAt
     combo.numCasts = combo.numCasts + 1
     -- The hit target decides when the burst really lands.
     if i == combo.target and combo.reps[i] == 1 and not combo.follow then
@@ -812,7 +827,7 @@ local function OnBurstCast(clean, castAt)
         end
     end
     local busy = combo and (combo.follow and castAt < combo.impact + 500
-        or Matches(clean, setup.steps[combo.first].name) and castAt - (combo.casts[combo.first] or -1e9) < GCD - 50)
+        or Matches(clean, setup.steps[combo.first].name) and castAt - (combo.casts[combo.first] or -1e9) < 2 * GCD - 50)
     if not busy then
         local plan = DK.Plan()
         if plan and Matches(clean, setup.steps[plan.first].name) then
@@ -823,14 +838,26 @@ local function OnBurstCast(clean, castAt)
     if combo then combo.lastCast = max(combo.lastCast, castAt) end
 end
 
+-- No button to light up (gamepad bar, hidden swap icon): show the key as text instead.
+local function Cue(where, color, flashOn, now)
+    if not WantFlash(where, color, flashOn) then
+        ui.big:SetText(KeyText(where))
+        textUntil = max(textUntil, now + 200)
+    end
+end
+
 local function UpdateBurst(now, flashOn)
     if combo then
         local i = CurrentStep()
         if i then
             local t = StepTarget(i)
             local where = Where(setup.steps[i].name)
-            if not where or now > t + (combo.follow and 700 or 1500) then
-                if where and not combo.follow and combo.numCasts < 2 then
+            -- Other casts push the next possible press back, but only by one cooldown for the deadline:
+            -- otherwise a combo would never end while the player keeps fighting.
+            local due = max(combo.impact - combo.offs[i], (combo.stepAt or -1e9) + GCD)
+            local quick = combo.follow or combo.practice
+            if not where or now > min(t, due + GCD) + (quick and 700 or 1500) then
+                if where and not quick and combo.numCasts < 2 then
                     -- The first skill was only cast on its own, or the call was not played.
                     DK.OnComboAbandoned(combo)
                     DK.StopCombo()
@@ -838,19 +865,15 @@ local function UpdateBurst(now, flashOn)
                     combo.done[i] = true
                 end
             elseif now >= t then
-                WantFlash(where, COLOR_NOW, flashOn)
+                Cue(where, COLOR_NOW, flashOn, now)
             elseif now >= t - DK.sv.leadMs then
-                WantFlash(where, COLOR_BURST, flashOn)
+                Cue(where, COLOR_BURST, flashOn, now)
             elseif where.cat ~= GetActiveHotbarCategory() and now >= t - DK.sv.leadMs - 500 then
-                WantFlash(where, COLOR_BURST, flashOn)   -- early hint to swap bars
+                Cue(where, COLOR_BURST, flashOn, now)    -- early hint to swap bars
             end
         elseif now > combo.impact + 1500 then            -- wait until every hit has landed
             combo = nil
         end
-    end
-    if textUntil > 0 and now > textUntil then
-        textUntil = 0
-        ClearText()
     end
 end
 
@@ -937,12 +960,27 @@ local function OnUpdate()
     wanted = {}
     UpdatePopup(now)
     local cat = GetActiveHotbarCategory()
-    if cat == BARS[1] or cat == BARS[2] then
+    local dead = IsUnitDead("player")
+    if (cat == BARS[1] or cat == BARS[2]) and not dead then
         UpdateUptime(now, flashOn)
         UpdateBurst(now, flashOn)      -- after uptime, so burst wins on a shared button
-    else                               -- werewolf, siege, volendrung ...
-        for _, c in pairs(ui.warn) do c:SetHidden(true) end
-        combo = nil
+    else                               -- dead, or werewolf, siege, volendrung ...
+        for _, c in pairs(ui.warn) do c:SetHidden(true) c.shownFor = nil end
+        for _, st in pairs(state) do
+            st.shownAt = nil
+            if dead then st.castAt, st.fallbackEnd = nil, nil end      -- buffs are gone
+        end
+        if combo then
+            -- The group is only told if the burst can no longer happen: skills already cast still land.
+            if not combo.follow and not combo.practice and now < combo.impact and not combo.casts[combo.target] then
+                DK.OnComboAbandoned(combo)
+            end
+            combo = nil
+        end
+    end
+    if textUntil > 0 and now > textUntil then
+        textUntil = 0
+        ClearText()
     end
     ApplyFlashes()
 end
@@ -1035,18 +1073,25 @@ end
 function DK.Summary()
     local buffs, noBuffs = Found(setup.buffs)
     local steps, noSteps = Found(setup.steps)
-    local lines = { "Setup: |cFFFFFF" .. setup.name .. "|r" .. (setup.crewChar and "  (sent by your burst leader)" or "") }
+    local lines = { "Setup: |cFFFFFF" .. setup.name .. "|r"
+        .. (setup.crewChar and "  (sent by your burst leader - your changes here are replaced when they share again)" or "") }
     if #buffs + #steps + #noBuffs + #noSteps == 0 then
         lines[#lines + 1] = "|cFF9900Nothing is set up yet.|r Open \"Buff warnings\" or \"Burst combo\" below and pick your skills."
     else
         lines[#lines + 1] = "Buff warnings: " .. (not DK.sv.uptime and "turned off" or #buffs > 0 and "|cFFFFFF" .. table.concat(buffs, ", ") .. "|r" or "none")
         local plan = DK.Plan()
+        if plan then
+            steps = {}
+            for _, i in ipairs(plan.order) do steps[#steps + 1] = StepName(i) end      -- in press order
+        end
         lines[#lines + 1] = "Burst combo: " .. (not DK.sv.burst and "turned off" or plan and "|cFFFFFF" .. table.concat(steps, " > ")
             .. "|r, lands " .. Secs(plan.impact) .. " after the first press" or "none")
         for _, n in ipairs(noSteps) do noBuffs[#noBuffs + 1] = n end
         if #noBuffs > 0 then lines[#lines + 1] = "|cFF9900Not on your bars: " .. table.concat(noBuffs, ", ") .. "|r" end
     end
     lines[#lines + 1] = DK.GroupStatus()
+    local hint = DK.LeaderHint()
+    if hint then lines[#lines + 1] = "|cFF9900" .. hint .. "|r" end
     return table.concat(lines, "\n")
 end
 
@@ -1106,14 +1151,14 @@ local function Slash(arg)
     elseif cmd == "status" then DK.Status()
     elseif cmd == "call" then DK.CallBurst()
     elseif cmd == "lead" then DK.ClaimLead()
-    elseif cmd == "leader" then DK.SetLeader(rest)
+    elseif cmd == "leader" or cmd == "crown" then DK.SetLeader(cmd == "crown" and "crown" or rest)
     elseif cmd == "grouptest" then DK.GroupTest()
     elseif cmd == "crew" and rest == "load" then DK.LoadCrew()
     elseif cmd == "crew" and rest == "share" then DK.ShareCrew()
     elseif cmd == "crew" and rest == "off" then DK.LeaveCrewPlan()
     else
         Msg("/topg opens the settings. Also: /topg status, test, move, reset (forget measured hit times)")
-        Msg("Group: /topg lead (I am the burst leader), /topg leader @name, /topg leader crown, /topg call, /topg grouptest")
+        Msg("Group: /topg lead (I am the burst leader), /topg crown (give the lead back), /topg call, /topg grouptest")
         Msg("Crew plan: /topg crew load, /topg crew share, /topg crew off (back to my own setup)")
     end
 end
@@ -1135,6 +1180,9 @@ local function Greet()
     if not LibAddonMenu2 then Msg("|cFF9900The settings menu needs the addon LibAddonMenu-2.0.|r Install it, then type /topg.") end
     local told, char = DK.sv.told or {}, GetCurrentCharacterId()
     DK.sv.told = told
+    if setup.crewChar then
+        Msg("You are on your burst leader's crew plan. Type |cFFC832/topg crew off|r to go back to your own setup.")
+    end
     if next(loc) == nil and not told[char] then
         told[char] = true
         Msg("None of the skills in your setup \"" .. setup.name .. "\" are on your bars. Type |cFFC832/topg|r to pick your skills"
@@ -1142,18 +1190,44 @@ local function Greet()
     end
 end
 
-local function OnActivated()
-    if DK.sv.fresh then
-        -- The Dragonknight example only makes sense for a Dragonknight.
-        DK.sv.fresh = nil
-        local class = GetUnitClassId("player")
-        if class and class > 1 and #DK.sv.setups == 1 then
-            DK.sv.setups[1] = DK.NewSetup("My setup")
-            DK.Reload()
+-- A character seen for the first time: use setup 1 if it fits the bars, otherwise start an empty
+-- setup of its own, so that picking skills here never overwrites another character's setup.
+local function FirstVisit()
+    local sv, char = DK.sv, GetCurrentCharacterId()
+    if sv.charSetup[char] or #DK.SlottedNames() == 0 then return end
+    local one, empty, onBar = sv.setups[1], true, false
+    for _, list in ipairs({ one.buffs, one.steps }) do
+        for _, e in ipairs(list) do
+            if e.name ~= "" then
+                empty = false
+                if Locate(e.name) then onBar = true end
+            end
         end
     end
+    local index = 1
+    if not empty and not onBar then
+        if sv.fresh and #sv.setups == 1 then
+            sv.setups[1] = DK.NewSetup("My setup")      -- the untouched example does not fit this character
+        else
+            index = #sv.setups + 1
+            sv.setups[index] = DK.NewSetup(zo_strformat("<<1>>", GetUnitName("player")))
+            Msg("New empty setup \"" .. sv.setups[index].name .. "\" for this character, because none of the skills of \""
+                .. one.name .. "\" are on your bars. Type |cFFC832/topg|r to pick your skills or to choose another setup.")
+            sv.told = sv.told or {}
+            sv.told[char] = true
+        end
+    end
+    sv.fresh = nil
+    sv.charSetup[char] = index
+    DK.Reload()
+    if DK.RefreshSettings then DK.RefreshSettings() end
+end
+
+local function OnActivated()
+    FirstVisit()
     DK.Rescan()
     DK.RestoreLeader()
+    DK.AskLeader()
     if not greeted then
         greeted = true
         zo_callLater(Greet, 4000)
@@ -1182,7 +1256,9 @@ local function OnLoaded(_, addon)
     EM:RegisterForEvent(DK.name, EVENT_ACTION_SLOTS_ALL_HOTBARS_UPDATED, DK.Rescan)
 
     EM:RegisterForEvent(DK.name, EVENT_EFFECT_CHANGED, OnEffectChanged)
-    EM:AddFilterForEvent(DK.name, EVENT_EFFECT_CHANGED, REGISTER_FILTER_UNIT_TAG, "player")
+    -- Only my own casts: an ally's copy of the same buff must not hide my warning.
+    EM:AddFilterForEvent(DK.name, EVENT_EFFECT_CHANGED, REGISTER_FILTER_UNIT_TAG, "player",
+        REGISTER_FILTER_SOURCE_COMBAT_UNIT_TYPE, COMBAT_UNIT_TYPE_PLAYER)
 
     for _, result in ipairs({ ACTION_RESULT_DAMAGE, ACTION_RESULT_CRITICAL_DAMAGE,
                               ACTION_RESULT_BLOCKED_DAMAGE, ACTION_RESULT_DAMAGE_SHIELDED }) do
@@ -1199,5 +1275,4 @@ local function OnLoaded(_, addon)
 end
 
 ZO_CreateStringId("SI_BINDING_NAME_DKP_CALL_BURST", "Call group burst (countdown)")
-ZO_CreateStringId("SI_BINDING_NAME_DKP_LEADER_TARGET", "Make target the burst leader")
 EM:RegisterForEvent(DK.name, EVENT_ADD_ON_LOADED, OnLoaded)
