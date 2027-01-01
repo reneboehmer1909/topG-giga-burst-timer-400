@@ -128,13 +128,8 @@ function DK.LeaderHint()
     if not DK.IsLeader() or not DK.sv.burst then return nil end
     local plan = DK.Plan()
     if not plan then return nil end
-    if DK.sv.announce == "key" then
-        if not CallKeyBound() then return "Bind the call key under Controls > Keybindings > " .. DK.addon .. ", or type /topg call." end
-        return nil
-    end
-    local notice = plan.impact - 1100
-    if DK.sv.announce == "second" and plan.order[2] then notice = notice - plan.press[plan.order[2]] end
-    if notice < 2000 then return "Your combo is too short for the group to follow. Use the call key (Group burst > As leader, tell the group)." end
+    if not CallKeyBound() then return "Bind the call key under Controls > Keybindings > " .. DK.addon .. ", or type /topg call." end
+    return nil
 end
 
 -- Tells the whole group to follow me.
@@ -194,23 +189,19 @@ local function Announce(combo)
     SendBurst(CALL, combo.impact)
 end
 
--- Runs after every combo step I press.
+-- Runs after every combo step I press. A group burst is only ever called with the call key (or /topg call):
+-- my own skills do not call the group, they only correct the moment of a burst that I called.
 function DK.OnLeaderStep(combo)
-    if combo.follow or combo.practice then return end
-    if combo.announced then
-        if abs(combo.impact - combo.announced) > 60 then
-            combo.announced = combo.impact
-            -- A call that has not gone out yet simply gets the better time.
-            if outbox.burst and outbox.burst.kind == CALL and outbox.burst.copies == 2 then
-                outbox.burst.impact = combo.impact
-            else
-                SendBurst(UPDATE, combo.impact)
-            end
+    if combo.follow or combo.practice or not combo.announced then return end
+    if abs(combo.impact - combo.announced) > 60 then
+        combo.announced = combo.impact
+        -- A call that has not gone out yet simply gets the better time.
+        if outbox.burst and outbox.burst.kind == CALL and outbox.burst.copies == 2 then
+            outbox.burst.impact = combo.impact
+        else
+            SendBurst(UPDATE, combo.impact)
         end
-        return
     end
-    local mode = DK.sv.announce
-    if (mode == "first" or (mode == "second" and combo.numCasts >= 2)) and DK.IsLeader() then Announce(combo) end
 end
 
 function DK.OnComboAbandoned(combo)

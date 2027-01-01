@@ -991,8 +991,8 @@ local function DrawBottom(c)
         if theirs and #rows < TL_ROWS then rows[#rows + 1] = { name = p.name, key = p.name, plan = theirs, crew = true } end
     end
     for _, d in ipairs(rows) do longest = max(longest, d.plan.impact) end
-    -- With the call key the whole cycle is shown: the call, the time to get ready, then every combo.
-    local ready = DK.sv.announce == "key" and longest > 0 and DK.sv.leadIn or 0
+    -- The whole cycle is shown: the call key, the time to get ready, then every combo.
+    local ready = longest > 0 and DK.sv.leadIn or 0
     if ready > 0 then
         table.insert(rows, 1, { name = "Call key", call = true })
         rows[TL_ROWS + 1] = nil

@@ -600,10 +600,8 @@ function DK.CrewTiming(name)
     local theirs, mine = entry and DK.Plan(entry.setup), DK.Plan()
     if not theirs then return nil end
     if not mine then return theirs.impact end
-    local notice = mine.impact - 1100       -- the message can need about this long
-    -- With the call key, the call already waits for the longest combo I know of.
-    if DK.sv.announce == "key" then notice = DK.sv.leadIn + DK.LongestCombo() - 1100
-    elseif DK.sv.announce == "second" and mine.order[2] then notice = notice - mine.press[mine.order[2]] end
+    -- The call waits for the longest combo I know of; the message can need about 1.1 s.
+    local notice = DK.sv.leadIn + DK.LongestCombo() - 1100
     return theirs.impact, notice
 end
 

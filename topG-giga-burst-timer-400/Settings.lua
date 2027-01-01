@@ -147,12 +147,8 @@ function DK.BuildSettings()
             getFunc = DK.LeaderChoice, setFunc = function(v) DK.SetLeader(v) end }, DK.LeaderChoices),
         Check("Red beacon above the leader", "A red arrow in the world, visible through walls. Without a chosen leader it only shows in PvP zones.", "beacon"),
         Check("Join the leader's bursts", "The big ATTENTION - GROUP BURST and flashing keys when the leader calls.", "joinCalls"),
-        { type = "dropdown", name = "As leader, tell the group", choices = { "With the call key", "On my first skill", "On my second skill" },
-          tooltip = "Call key: a countdown before you start, so everyone has time for their whole combo. Set the key under Controls > Keybindings > topG-giga-burst-timer-400.\n"
-              .. "First skill: no key needed, but members whose combo is as long as yours lose their first skill.\n"
-              .. "Second skill: like first, without false alarms when you use your first skill outside the burst.",
-          choicesValues = { "key", "first", "second" }, default = def.announce,
-          getFunc = function() return sv.announce end, setFunc = function(v) sv.announce = v end },
+        { type = "description", text = "As leader you call a group burst with the call key only: set it under Controls > Keybindings > " .. DK.addon
+            .. " (or type /topg call). Your own skills never call the group, so you can use them freely." },
         Slider("Call key: time to get ready (ms)", "When you press the call key, everyone gets this long to get ready. Then the longest combo of your group starts "
             .. "(of the plans you loaded or made in the combo planner), players with a shorter combo start later, and all hits land together.", "leadIn", 1500, 6000, 250),
         Check("The leader may set up my addon", "Crew plan: the burst leader can see the skills on your bars and send you a ready-made setup. Your own setups are kept.", "crewAccept"),

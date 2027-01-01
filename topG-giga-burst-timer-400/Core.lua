@@ -6,7 +6,7 @@
 -- In a group the leader shares the impact moment and everyone counts back from it.
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.6.0" }
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.6.1" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
 local floor, max, min, abs = math.floor, math.max, math.min, math.abs
@@ -34,7 +34,6 @@ DK.defaults = {
     charSetup = {},       -- character id -> setup number
     -- group
     joinCalls = true,
-    announce = "key",     -- first | second | key
     leadIn = 2500,        -- call key: time to get ready before the longest combo of the group has to start
     beacon = true,
     crewAccept = true,    -- the burst leader may send me a setup

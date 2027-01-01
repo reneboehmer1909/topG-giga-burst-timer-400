@@ -5,7 +5,7 @@ An Elder Scrolls Online addon for PvP groups: keep your buffs up, and make all b
 - **Buff warnings:** a big icon with the key to press before a buff runs out.
 - **Burst timing:** your skill buttons flash yellow (get ready) and green (press now).
 - **Leader beacon:** a red arrow above the burst leader, visible through walls.
-- **Group burst:** the leader calls it, everyone sees ATTENTION - GROUP BURST, and everyone's own skills are timed to land together. The call waits for the longest combo in the group.
+- **Group burst:** the leader calls it with the call key, everyone sees ATTENTION - GROUP BURST, and everyone's own skills are timed to land together. The call waits for the longest combo in the group.
 - **Combo planner:** one window for skills and timings. It shows your two skill bars as they are in the game; for each skill you choose whether it is part of the burst combo, gets a buff warning, or both. Skills can be dragged to another slot, and the addon can suggest the press order.
 - **Crew plans:** in the same window the leader plans every member's bars and timings, also ahead of time for players who are not in the group, and shares them with one button.
 - **Group builds:** everyone's SuperStar build in SuperStar's own window (needs the addon SuperStar).
@@ -36,7 +36,7 @@ Works with any class and any skills. The default setup is a Dragonknight combo.
 | `/topg reset` | Clear measured hit times |
 | `/topg lead` | Become the burst leader |
 | `/topg crown` | Give the lead back to the group leader |
-| `/topg call` | Call a group burst with a countdown |
+| `/topg call` | Call a group burst (same as the call key) |
 | `/topg grouptest` | See a group burst on your own |
 | `/topg crew load` / `share` | Leader: load skills / send the plans |
 | `/topg crew add @name` | Leader: start a plan for a player who is not in the group |
