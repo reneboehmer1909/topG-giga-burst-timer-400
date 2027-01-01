@@ -7,7 +7,7 @@
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
 -- build is the AddOnVersion of the manifest: the number the group compares to tell who has a newer version.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.14.0", build = 2140,
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.15.0", build = 2150,
     url = "https://github.com/reneboehmer1909/topG-giga-burst-timer-400/releases/latest" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
@@ -19,9 +19,11 @@ DK.color = {
     good = { 0.2, 1, 0.2 }, now = { 0.1, 1, 0.1 }, pop = { 0.2, 1, 0.35 },  -- ready, on time, immune, press now, the burst call
     warn = { 1, 0.784, 0.196 }, ready = { 1, 0.867, 0 },                   -- not ready, late, in crowd control, BLOCK, get ready
     alarm = { 1, 0.1, 0.05 }, late = { 1, 0.6, 0 },                        -- a buff is running out, far too early or late
-    beam = { 0, 0.5, 1 },                                                  -- the beam and the arrow over the leader
+    beam = { 0, 0.5, 1 },           -- the beam and the arrow over the leader
+    health = { 0.9, 0.1, 0.1 },     -- the health bars of the group frames
 }
-local COLOR_GROUPS = { good = { "good", "now", "pop" }, warn = { "warn", "ready" }, alarm = { "alarm", "late" }, beam = { "beam" } }
+local COLOR_GROUPS = { good = { "good", "now", "pop" }, warn = { "warn", "ready" }, alarm = { "alarm", "late" }, beam = { "beam" },
+    health = { "health" } }
 local COLOR_BASE = {}
 for key, c in pairs(DK.color) do COLOR_BASE[key] = { c[1], c[2], c[3] } end
 
@@ -100,6 +102,9 @@ DK.defaults = {
     ultShow = true,       -- list of everyone's ultimate
     barsShow = true,      -- a bar for every combo that is running
     potList = true,       -- everyone's potion cooldown and potion of immovability
+    framesShow = true,    -- the slim group frames: name, health, stamina and magicka
+    gameFramesOff = true, -- the slim frames take the place of the game's own group frames
+    framesSize = 100,     -- size of the slim frames in percent
     ccList = true,        -- everyone's crowd control and immunity
     agonyWarn = true,     -- big BLOCK when an enemy's Rush of Agony pulls
     agonyShow = true,     -- when each enemy's Rush of Agony can pull again
@@ -1169,6 +1174,7 @@ function DK.Test()
     DK.TeamPreview(plan and combo.impact)
     DK.AgonyPreview()
     DK.StunPreview()
+    DK.FramesPreview()
     if plan or next(loc) then Msg("Test: buff warnings for 4 s and a practice burst. Press each skill when its key flashes green.")
     else Msg("|cFF9900Nothing to test yet:|r none of the skills in your setup are on your bars. Type /topg plan to choose them.") end
 end
@@ -1413,6 +1419,7 @@ local function OnActivated()
     DK.Rescan()
     DK.RestoreLeader()
     DK.AskLeader()
+    DK.ApplyGameFrames()
     if not greeted then
         greeted = true
         zo_callLater(Greet, 4000)
@@ -1435,6 +1442,7 @@ local function OnLoaded(_, addon)
     DK.BuildTeam()
     DK.BuildAgony()
     DK.BuildStun()
+    DK.BuildFrames()
     DK.InitGroup()
     if DK.BuildSettings then DK.BuildSettings() end
 

@@ -11,10 +11,11 @@ An Elder Scrolls Online addon for PvP groups: keep your buffs up, and make all b
 - **Group burst:** the leader calls it with the call key, everyone sees ATTENTION - GROUP BURST, and everyone's own skills are timed to land together. The call waits for the longest combo in the group and always runs to its end, also when the leader presses nothing.
 - **Leader beam:** a tall beam on the burst leader's position, built like the one of RdK Group Tool, and a small arrow above their head that shows through walls.
 - **Crew plans:** in the planner the leader plans every member's bars and timings, also ahead of time for players who are not in the group, and shares them with one button. A member types `/topg bars` to set up the planned bars: owned skills are slotted at once, and for the rest the game's free respec opens.
+- **Group frames:** a slim row for each member that takes the place of the game's own group frames: the name and the health as a red bar that flashes below 30%, and under it two fine lines for stamina and magicka. The size can be set, and the game's own frames can be kept.
 - **Group ultimates:** a small list with everyone's ultimate and how full it is.
 - **Combo bars:** a bar for every burst combo that is running. Bars of the same length land together, and a late member is marked with the difference.
-- **Group crowd control:** who is stunned, feared or otherwise out of control and who is immune, each with a bar that runs down. Immunity from a potion of immovability counts.
-- **Group potions:** one row for each member. A flask shows the next potion: full and green means ready, filling up in gold means on cooldown. Behind it the potion of immovability: time left and how much of the fight it was up. A brewed potion puts no visible buff on its drinker, so each member's own addon notices the potion and tells the group.
+- **Group crowd control:** who is stunned, feared or otherwise out of control and who is immune, each with a bar that runs down. Immunity from a potion of immovability counts: a brewed one puts no visible buff on its drinker, so each member's own addon notices it and tells the group.
+- **Group potions:** one row for each member with a green flask, the name and the seconds until their next potion. Right after a potion the flask is empty and fills up again; full with "ready" means the next potion can be drunk. Each member's own addon tells when they drink.
 - **Group builds:** everyone's SuperStar build in SuperStar's own window (needs the addon SuperStar).
 
 **The enemies**
@@ -25,7 +26,7 @@ An Elder Scrolls Online addon for PvP groups: keep your buffs up, and make all b
 - **Stun list:** the enemies your group has stunned, feared or knocked down, each with the time until they can be stunned again, and on top how many of them can be stunned right now. An estimate from your own group's crowd control: the game shows no addon an enemy's immunity or position.
 
 **Look and checks**
-- **Colors:** the colors of everything on screen can be chosen: good, attention, warning and the leader beam.
+- **Colors:** the colors of everything on screen can be chosen: good, attention, warning, the leader beam and the health bars.
 - **Check:** `/topg check` lists in the chat what the game reports, to find out why a warning or a bar did not come. `/topg dump` saves every effect on you and your group for a bug report.
 - **Updates:** the addon tells you in the chat when a group member has a newer version, and `/topg update` opens the download page. It cannot update itself: the game lets no addon reach the internet. `update-addon.bat` does it for you outside the game.
 
@@ -80,9 +81,9 @@ Buff warnings and burst timing have run in the live game. The combo planner and 
 
 Everything added since 2.7.0 (planned bars, the skill tree and search for your own character, the potion list, crowd control, the enemy warnings, markers, colors) is tested in simulation only and has not run in the live game yet. The block warning and the Negate warning find their triggers the way the addon Block Pooky does.
 
-Versions can be mixed in one group: burst calls work with 2.2.0 and newer. The leader hand-over needs 2.4.0, the group lists 2.5.0, group builds and bar positions in crew plans 2.6.0, planned bars 2.7.0, crowd control and the Rush of Agony warning from the group 2.10.0, the Dark Convergence warning from the group 2.11.0, a brewed immovability potion and the stun list 2.12.0, the potion cooldown 2.13.0, the notice about a newer version 2.14.0. The potion list reads the group directly and needs nothing from the members.
+Versions can be mixed in one group: burst calls work with 2.2.0 and newer. The leader hand-over needs 2.4.0, the group lists 2.5.0, group builds and bar positions in crew plans 2.6.0, planned bars 2.7.0, crowd control and the Rush of Agony warning from the group 2.10.0, the Dark Convergence warning from the group 2.11.0, a brewed immovability potion and the stun list 2.12.0, the potion cooldown 2.13.0, the notice about a newer version 2.14.0, stamina and magicka in the group frames 2.15.0. The potion list reads the group directly and needs nothing from the members.
 
-The LibGroupBroadcast protocol IDs 497 to 506 are not reserved yet, so another addon could in theory use the same ones.
+The LibGroupBroadcast protocol IDs 497 to 507 are not reserved yet, so another addon could in theory use the same ones.
 
 ## Disclaimer
 

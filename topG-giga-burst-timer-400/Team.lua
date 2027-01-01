@@ -20,16 +20,11 @@ local ON_TIME = 200         -- lands this close to the group: green
 local GREEN, GOLD, GREY = DK.color.good, DK.color.warn, { 0.55, 0.55, 0.55 }
 
 -- The buff "Unstoppable" of a potion of immovability: brewed, found or from the alliance war, crown store.
-local POT_IDS = { [45239] = true, [72930] = true, [86698] = true, [92416] = true }
--- A brewed potion has had no buff of its own for a long time: its immunity is the general one, the same
--- buff as after breaking free, only longer. Breaking free gives 7 seconds.
-local POT_MIN = 8500
 -- The addon's own potion icon: a flask (the glass) and what is in it (the liquid). After a potion is
 -- drunk the flask is empty and fills up again while the potion is on cooldown.
 local POT_GLASS = DK.addon .. "/art/potion_glass.dds"
 local POT_LIQUID = DK.addon .. "/art/potion_liquid.dds"
 local LIQUID_TOP, LIQUID_BOTTOM = 26 / 64, 54 / 64      -- where the liquid is in its picture
-local POT_W = 50
 local POT_CD_W = 48
 -- Everyone tells the group when they drink: how long their potion is on cooldown.
 local POTION_PROTOCOL_ID, POTION_PROTOCOL_NAME = 505, "DKPerfectPotion"
@@ -43,10 +38,7 @@ local potQueued             -- my message while it waits in LibGroupBroadcast
 local VERSION_PROTOCOL_ID, VERSION_PROTOCOL_NAME = 506, "DKPerfectVersion"
 local verProtocol           -- nil if LibGroupBroadcast is missing
 local verTold = false       -- the group has heard my version since the last change of members
-local POT_PAUSE = 20000     -- this long out of combat: the next fight is counted from zero
-local potName               -- the buff's name in the language of the game, false if unknown
-local pots = {}             -- name -> { up = ms with the potion, all = ms counted } in this fight
-local potFight = -1e9       -- when I was last in combat
+local potName               -- the name of the buff "Unstoppable" in the language of the game, false if unknown
 local potsDrawn = false
 -- A brewed potion of immovability puts no buff on its drinker that anybody could see, not even the
 -- drinker: only its other effects show. So everyone's own addon notices the potion when it is drunk -
@@ -81,11 +73,9 @@ local ccProtocol            -- nil if LibGroupBroadcast is missing
 -- Everything that makes immune to crowd control: the general buff (two numbers), the potions of
 -- immovability (alliance, crown store, old brewed ones) and the poison that gives it.
 local IMMUNE_IDS = { CC_IMMUNE, 28301, 45239, 72930, 86698, 92416, 79458, 79460 }
-local GENERAL_IMMUNE = { [CC_IMMUNE] = true, [28301] = true }
 local immuneIds = {}        -- ability id -> makes immune (other numbers are matched by name, once)
 for _, id in ipairs(IMMUNE_IDS) do immuneIds[id] = true end
 local immuneNames           -- their names in the language of the game
-local generalNames          -- the names of the general buff
 local immEvent              -- an immunity the game reported to me: { id, from, to }
 local ccTeam = {}           -- name -> what that member told: { kind, ccFrom, ccTo, open, immFrom, immTo }
 local ccMine = {}           -- my own state: kind, ccFrom, ccTo, immFrom, immTo
@@ -279,10 +269,10 @@ function DK.BuildTeam()
     startMark:SetHidden(true)
     DK.ui.ultRows, DK.ui.barRows, DK.ui.barMarker, DK.ui.barStart = ultRows, barRows, marker, startMark
 
-    -- Potions: above the list of ultimates until it is moved by hand. Each row: the flask (is the next
-    -- potion ready), the name, the seconds until it is, and the potion of immovability if one is running.
+    -- Potions: above the list of ultimates until it is moved by hand. Each row is only the flask,
+    -- the name and the seconds until the next potion.
     if not sv.potX then sv.potX, sv.potY = sv.ultX, sv.ultY - ROWS * ULT_H - 10 end
-    local potWin = DK.NewWindow("Pots", 276 + POT_CD_W, ROWS * ULT_H, "potX", "potY")
+    local potWin = DK.NewWindow("Pots", ULT_H + NAME_W + POT_CD_W, ROWS * ULT_H, "potX", "potY")
     DK.MoveLabel(potWin, "Group potions")
     for i = 1, ROWS do
         local row = NewRow(potWin, i, ULT_H)
@@ -301,18 +291,9 @@ function DK.BuildTeam()
         local name = DK.NewLabel(row, 15, NAME_W - 14, ULT_H, TEXT_ALIGN_LEFT)
         name:SetAnchor(LEFT, row, LEFT, ULT_H + 4, 0)
         name:SetWrapMode(TEXT_WRAP_MODE_ELLIPSIS)
-        local cd = DK.NewLabel(row, 15, POT_CD_W - 4, ULT_H, TEXT_ALIGN_LEFT)
-        cd:SetAnchor(LEFT, row, LEFT, ULT_H + NAME_W - 6, 0)
-        local back = NewBox(row, POT_W, 8)
-        back:SetAnchor(LEFT, row, LEFT, ULT_H + NAME_W - 6 + POT_CD_W, 0)
-        Paint(back, { 0, 0, 0 }, 0.6)
-        local fill = NewBox(row, POT_W, 8)
-        fill:SetAnchor(LEFT, back, LEFT, 0, 0)
-        local left = DK.NewLabel(row, 15, 38, ULT_H, TEXT_ALIGN_RIGHT)
-        left:SetAnchor(LEFT, back, RIGHT, 2, 0)
-        local share = DK.NewLabel(row, 15, 40, ULT_H, TEXT_ALIGN_RIGHT)
-        share:SetAnchor(LEFT, left, RIGHT, 0, 0)
-        potRows[i] = { row = row, icon = icon, liquid = liquid, cd = cd, name = name, fill = fill, left = left, share = share }
+        local cd = DK.NewLabel(row, 15, POT_CD_W - 4, ULT_H, TEXT_ALIGN_RIGHT)
+        cd:SetAnchor(LEFT, row, LEFT, ULT_H + NAME_W - 10, 0)
+        potRows[i] = { row = row, icon = icon, liquid = liquid, cd = cd, name = name }
     end
     DK.ui.potRows = potRows
 
@@ -344,10 +325,9 @@ function DK.BuildTeam()
 end
 
 ---------------------------------------------------------------------------
--- Immovable potions of the group
+-- Potions of the group
 ---------------------------------------------------------------------------
--- Read straight from the members' buffs, so they need no addon. It works for members near me;
--- the others are grey and do not count.
+-- The name of the buff "Unstoppable" in the language of the game, false if unknown.
 local function PotName()
     if potName == nil then
         local name = GetAbilityName(45239)
@@ -358,17 +338,14 @@ end
 
 local function ImmuneNames()
     if not immuneNames then
-        immuneNames, generalNames = {}, {}
+        immuneNames = {}
         for _, id in ipairs(IMMUNE_IDS) do
             local n = GetAbilityName(id)
             n = n and n ~= "" and zo_strformat("<<1>>", n)
-            if n then
-                immuneNames[n] = true
-                if GENERAL_IMMUNE[id] then generalNames[n] = true end
-            end
+            if n then immuneNames[n] = true end
         end
     end
-    return immuneNames, generalNames
+    return immuneNames
 end
 
 -- Numbers between 3 and 30 in a text: the seconds of an immunity. The other effects of a potion
@@ -495,107 +472,44 @@ local function OnPotion(tag, data)
 end
 DK.OnPotionData = OnPotion
 
--- The potion on this member: when it began and when it ends (game seconds), or nil.
-local function PotOn(tag, who)
-    local now = GetGameTimeMilliseconds()
-    if tag == "player" or AreUnitsEqual(tag, "player") then
-        if potEvent and potEvent.to > now then return potEvent.from / 1000, potEvent.to / 1000 end
-    else
-        -- A member's own addon told how long they are immune: longer than breaking free gives is a potion.
-        local m = who and ccTeam[who]
-        if m and m.immTo and m.immTo > now and m.immFrom and m.immTo - m.immFrom >= POT_MIN then return m.immFrom / 1000, m.immTo / 1000 end
-    end
-    local wanted = PotName()
-    local _, general = ImmuneNames()
-    for i = 1, GetNumBuffs(tag) do
-        local name, began, ends, _, _, _, _, _, _, _, id = GetUnitBuffInfo(tag, i)
-        name = name and name ~= "" and zo_strformat("<<1>>", name)
-        if POT_IDS[id] or wanted and name == wanted then return began, ends end
-        -- The general immunity, but longer than breaking free gives it: that was a potion.
-        if (GENERAL_IMMUNE[id] or name and general[name]) and began and ends and (ends - began) * 1000 >= POT_MIN then return began, ends end
-    end
-end
-
--- How much of the fight the potion was up. A fight begins with my first combat after a pause.
-local function CountPots(now, dt)
-    if not IsUnitInCombat("player") then return end
-    if now - potFight > POT_PAUSE then pots = {} end
-    potFight = now
-    for i = 1, GetGroupSize() do
-        local tag = GetGroupUnitTagByIndex(i)
-        if tag and IsUnitOnline(tag) and not IsUnitDead(tag) and IsUnitInGroupSupportRange(tag) then
-            local name = GetUnitDisplayName(tag)
-            local p = pots[name] or { up = 0, all = 0 }
-            pots[name] = p
-            p.all = p.all + dt
-            local _, ends = PotOn(tag, name)
-            if ends and ends * 1000 > now then p.up = p.up + dt end
-        end
-    end
-end
-
 local function DrawPots(now)
     local n = 0
-    -- left: seconds the potion still runs (nil = not up), part: how full the bar is, share: percent of the fight
     -- cd: ms until the member's next potion (0 = ready, nil = not known), total: the whole cooldown
-    local function Add(name, left, part, share, far, cd, total)
+    local function Add(name, cd, total)
         if n >= ROWS then return end
         n = n + 1
         local r = potRows[n]
-        local c = far and GREY or left and GREEN or GOLD
+        -- The flask is green: full = the next potion is ready, filling up = on cooldown.
+        -- An empty grey glass = this member's addon does not tell.
+        local c = cd and GREEN or GREY
+        local full = not cd and 0 or cd <= 0 and 1 or max(0, 1 - cd / max(1, total or POTION_CD))
         r.name:SetText(name)
         r.name:SetColor(c[1], c[2], c[3], 1)
-        -- The flask: full and green = the next potion is ready, filling up in gold = on cooldown,
-        -- an empty grey glass = this member's addon does not tell.
-        local f = not cd and GREY or cd <= 0 and GREEN or GOLD
-        local full = not cd and 0 or cd <= 0 and 1 or max(0, 1 - cd / max(1, total or POTION_CD))
-        r.icon:SetColor(f[1], f[2], f[3], cd and 1 or 0.5)
+        r.icon:SetColor(c[1], c[2], c[3], cd and 1 or 0.5)
         r.liquid:SetHidden(full <= 0)
         if full > 0 then
             local top = LIQUID_BOTTOM - full * (LIQUID_BOTTOM - LIQUID_TOP)
             r.liquid:SetDimensions(ULT_H - 2, (ULT_H - 2) * (1 - top))
             r.liquid:SetTextureCoords(0, 1, top, 1)
-            r.liquid:SetColor(f[1], f[2], f[3], 0.85)
+            r.liquid:SetColor(c[1], c[2], c[3], 0.85)
         end
         r.cd:SetText(not cd and "" or cd <= 0 and "ready" or string.format("%.0f s", cd / 1000))
-        r.cd:SetColor(f[1], f[2], f[3], 1)
-        r.left:SetText(far and "far" or left and string.format("%.0f s", left) or "-")
-        r.left:SetColor(c[1], c[2], c[3], 1)
-        r.share:SetText(share and share .. "%" or "")
-        r.share:SetColor(c[1], c[2], c[3], 1)
-        r.fill:SetHidden(not left)
-        if left then
-            r.fill:SetDimensions(max(1, POT_W * min(1, part)), 8)
-            Paint(r.fill, c, 0.9)
-        end
+        r.cd:SetColor(c[1], c[2], c[3], 1)
         r.row:SetHidden(false)
     end
     if DK.sv.potList and not DK.moving then
         if preview then
-            Add("You", 9, 0.7, 41, false, 38000, 45000)
-            Add("Member 2", 3, 0.25, 38, false, 12000, 45000)
-            Add("Member 3", nil, 0, 12, false, 0, 45000)
-            Add("Member 4", nil, 0, nil, true)
+            Add("You", 38000, 45000)
+            Add("Member 2", 12000, 45000)
+            Add("Member 3", 0, 45000)
+            Add("Member 4")
         else
             for i = 1, GetGroupSize() do
                 local tag = GetGroupUnitTagByIndex(i)
                 if tag and IsUnitOnline(tag) then
-                    local name = GetUnitDisplayName(tag)
-                    local p = pots[name]
-                    local share = p and p.all >= 3000 and floor(p.up / p.all * 100 + 0.5) or nil
                     local me = AreUnitsEqual(tag, "player")
-                    local label = me and "You" or Short(name)
-                    -- The cooldown is told, so it is known for members far away too.
-                    local m = me and potMine or potTeam[name]
-                    local cd, total = m and max(0, m.readyAt - now) or nil, m and m.total or nil
-                    if IsUnitDead(tag) or not IsUnitInGroupSupportRange(tag) then
-                        Add(label, nil, 0, share, true, cd, total)
-                    else
-                        local began, ends = PotOn(tag, name)
-                        local left = ends and ends - now / 1000 or 0
-                        if left > 0 then Add(label, left, left / max(1, ends - began), share, false, cd, total)
-                        else Add(label, nil, 0, share, false, cd, total) end
-                    end
+                    local m = me and potMine or potTeam[GetUnitDisplayName(tag)]
+                    Add(me and "You" or Short(GetUnitDisplayName(tag)), m and max(0, m.readyAt - now) or nil, m and m.total or nil)
                 end
             end
         end
@@ -1007,10 +921,8 @@ function DK.UpdateTeam(now, busy)
         ccDrawn = DK.sv.ccList
     end
     if now - drawnAt >= 250 then
-        local dt = min(1000, now - drawnAt)
         drawnAt = now
         DrawUlts(now)
-        if DK.sv.potList then CountPots(now, dt) end
         if DK.sv.potList or potsDrawn then
             DrawPots(now)
             potsDrawn = DK.sv.potList

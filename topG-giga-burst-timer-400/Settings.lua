@@ -171,8 +171,9 @@ function DK.BuildSettings()
         Color("Attention", "Not ready, late, in crowd control, BLOCK and \"get ready\". Standard: gold.", "warn"),
         Color("Warning", "A buff that is running out, and a press that was far too early or too late. Standard: red and orange.", "alarm"),
         Color("Leader beam", "The beam and the arrow over the burst leader. Standard: blue.", "beam"),
-        { type = "button", name = "Standard colors", tooltip = "Sets all four back to green, gold, red and blue.", func = function()
-            DK.SetColor("good") DK.SetColor("warn") DK.SetColor("alarm") DK.SetColor("beam")
+        Color("Health", "The health bars of the slim group frames. Standard: red.", "health"),
+        { type = "button", name = "Standard colors", tooltip = "Sets all five back to their standard colors.", func = function()
+            DK.SetColor("good") DK.SetColor("warn") DK.SetColor("alarm") DK.SetColor("beam") DK.SetColor("health")
             DK.RefreshSettings()
         end },
     }
@@ -208,10 +209,11 @@ function DK.BuildSettings()
             .. "- Group burst: the leader calls it, and everyone's damage lands in the same moment\n"
             .. "- Leader beam: a tall beam and an arrow over the burst leader\n"
             .. "- Crew plans: the leader plans bars and timings for every member (/topg bars sets up yours)\n"
+            .. "- Group frames: a slim row for each member with name, health, stamina and magicka\n"
             .. "- Ultimates: everyone's ultimate and how full it is\n"
             .. "- Combo bars: a bar for every burst combo that is running\n"
             .. "- Crowd control: who is stunned or feared and who is immune, with bars that run down\n"
-            .. "- Potions: for every member whether the next potion is ready, and how long a potion of immovability still runs\n"
+            .. "- Potions: for every member a flask that shows when their next potion is ready\n"
             .. "- Group builds: everyone's SuperStar build (/topg builds)" },
         { type = "description", text = "The enemies\n"
             .. "- Block warning: a big BLOCK when an enemy pulls or charges\n"
@@ -229,18 +231,28 @@ function DK.BuildSettings()
         { type = "description", text = "Small lists for the whole group: everyone's ultimate, a bar for every burst combo that is running, "
             .. "everyone's potions and everyone's crowd control. The first two show the members who have this addon in version 2.5.0 or newer. "
             .. "Drag them with \"Move windows\"." },
+        { type = "checkbox", name = "Show the slim group frames", tooltip = "One row for each member: the name and the health, and under it two fine lines for stamina (green) and magicka (blue). "
+            .. "The health bar is red and flashes below 30%; the burst leader's name is gold; a member too far away to help is faded. "
+            .. "Stamina and magicka of a member are told by their own addon, so they need version 2.15.0 or newer (or the library LibGroupResources); "
+            .. "a member with neither has no lines.", default = def.framesShow,
+          getFunc = function() return sv.framesShow end, setFunc = function(v) sv.framesShow = v DK.ApplyGameFrames() end },
+        { type = "checkbox", name = "Hide the game's group frames", tooltip = "The slim frames take the place of the group frames of the game itself. "
+            .. "Switch this off to get the game's own frames back as well. They also come back when the slim frames are switched off.", default = def.gameFramesOff,
+          getFunc = function() return sv.gameFramesOff end, setFunc = function(v) sv.gameFramesOff = v DK.ApplyGameFrames() end },
+        { type = "slider", name = "Size of the group frames", tooltip = "In percent. 100 is the normal size.", min = 70, max = 180, step = 5, default = def.framesSize,
+          getFunc = function() return sv.framesSize end, setFunc = function(v) sv.framesSize = v DK.SizeFrames() end },
         Check("Show everyone's ultimate", "Each member's ultimate and how full it is. Green means ready.", "ultShow"),
         Check("Show a bar for every combo", "A bar appears when a member starts their burst combo and runs out at the moment their damage lands. "
             .. "The white line is the group's moment. Green lands with the group; gold with +0.4 lands 0.4 s after it, so that player can still adjust.", "barsShow"),
-        Check("Show everyone's potions", "One row for each member. The flask shows the next potion: full and green means ready, "
-            .. "filling up in gold with the seconds means on cooldown. Behind it the potion of immovability: a bar and the seconds while it runs, "
-            .. "and the percentage of the fight it was up. Each member's own addon tells when they drink, so they need version 2.13.0 or newer; "
+        Check("Show everyone's potions", "One row for each member: a green flask, the name and the seconds until their next potion. "
+            .. "Right after a potion the flask is empty and fills up again; full with \"ready\" means the next potion can be drunk. "
+            .. "Each member's own addon tells when they drink, so they need version 2.13.0 or newer; "
             .. "a grey empty flask means that member's addon does not tell.", "potList"),
         Check("Show everyone's crowd control", "Who is stunned, feared or otherwise out of control, and who is immune, each with a bar that runs down. "
             .. "Gold: in crowd control. Green: immune (after breaking free, or by an immovable potion). White: not immune. Grey: dead or too far away. "
             .. "A member is only shown reliably if they have this addon in version 2.10.0 or newer themselves, with sharing switched on. "
             .. "Nothing shown although it should be? Type /topg check and the chat lists what is seen and told.", "ccList"),
-        Check("Share my ultimate, combo and crowd control", "Without this the others do not see you in their lists, and you do not tell them about a pull.", "teamShare"),
+        Check("Share my ultimate, combo and crowd control", "Also your potion cooldown, your stamina and your magicka. Without this the others do not see you in their lists, and you do not tell them about a pull.", "teamShare"),
         { type = "dropdown", name = "My ultimate in the list", choices = { "Automatic", "Front bar", "Back bar" },
           tooltip = "Automatic: the ultimate of your setup, otherwise the one on your front bar.",
           choicesValues = { "auto", "front", "back" }, default = def.ultBar,

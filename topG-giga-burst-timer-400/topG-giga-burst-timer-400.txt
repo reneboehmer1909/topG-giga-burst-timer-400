@@ -1,7 +1,7 @@
 ## Title: |c28D75AtopG-giga|r|cFFC832-burst-timer-400|r
 ## Author: @RDH
-## Version: 2.14.0
-## AddOnVersion: 2140
+## Version: 2.15.0
+## AddOnVersion: 2150
 ## APIVersion: 101051
 ## SavedVariables: DKPerfect_SV
 ## DependsOn: LibAddonMenu-2.0>=38 LibGroupBroadcast>=95 LibDebugLogger SuperStar>=80000
@@ -12,6 +12,7 @@ Group.lua
 Team.lua
 Agony.lua
 Stun.lua
+Frames.lua
 Crew.lua
 Builds.lua
 Planner.xml
