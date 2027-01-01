@@ -6,10 +6,40 @@
 -- In a group the leader shares the impact moment and everyone counts back from it.
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.6.2" }
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.10.0" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
 local floor, max, min, abs = math.floor, math.max, math.min, math.abs
+
+-- The colours of everything on screen, in three groups that the player can change in the settings.
+-- The tables always stay the same ones, so every file can keep its own reference to them.
+DK.color = {
+    good = { 0.2, 1, 0.2 }, now = { 0.1, 1, 0.1 }, pop = { 0.2, 1, 0.35 },  -- ready, on time, immune, press now, the burst call
+    warn = { 1, 0.784, 0.196 }, ready = { 1, 0.867, 0 },                   -- not ready, late, in crowd control, BLOCK, get ready
+    alarm = { 1, 0.1, 0.05 }, late = { 1, 0.6, 0 },                        -- a buff is running out, far too early or late
+}
+local COLOR_GROUPS = { good = { "good", "now", "pop" }, warn = { "warn", "ready" }, alarm = { "alarm", "late" } }
+local COLOR_BASE = {}
+for key, c in pairs(DK.color) do COLOR_BASE[key] = { c[1], c[2], c[3] } end
+
+-- Colour code for a text, like "33FF33".
+function DK.Hex(c) return string.format("%02X%02X%02X", floor(c[1] * 255 + 0.5), floor(c[2] * 255 + 0.5), floor(c[3] * 255 + 0.5)) end
+
+-- The colour of a group and what it is without a choice.
+function DK.GetColor(group) local c = DK.color[group] return c[1], c[2], c[3] end
+function DK.BaseColor(group) local c = COLOR_BASE[group] return { r = c[1], g = c[2], b = c[3], a = 1 } end
+
+-- group: "good", "warn" or "alarm". Without r the colours of that group go back to the standard ones.
+function DK.SetColor(group, r, g, b)
+    for _, key in ipairs(COLOR_GROUPS[group]) do
+        local c, base = DK.color[key], COLOR_BASE[key]
+        c[1], c[2], c[3] = r or base[1], r and g or base[2], r and b or base[3]
+    end
+    if DK.sv then
+        DK.sv.colors = DK.sv.colors or {}
+        DK.sv.colors[group] = r and { r, g, b } or nil
+    end
+end
 
 local FIRST_SLOT, LAST_SLOT = 3, 8
 local GCD = 1000
@@ -29,6 +59,8 @@ DK.defaults = {
     iconSize = 130,
     warnX = 0, warnY = -190,
     popX = 0, popY = -370,
+    blockX = 0, blockY = -230,
+    agonyX = 430, agonyY = -60,
     textMs = 2500,        -- how long the +/- text stays after the last press or hit
     autoLearn = true,
     charSetup = {},       -- character id -> setup number
@@ -42,6 +74,10 @@ DK.defaults = {
     buildShare = true,    -- the group may load my SuperStar build
     ultShow = true,       -- list of everyone's ultimate
     barsShow = true,      -- a bar for every combo that is running
+    potShow = false,      -- everyone's potion of immovability (for the leader)
+    ccShow = false,       -- everyone's crowd control and immunity (for the leader)
+    agonyWarn = true,     -- big BLOCK when an enemy's Rush of Agony pulls
+    agonyShow = true,     -- when each enemy's Rush of Agony can pull again
     ultBar = "auto",      -- auto | front | back: the ultimate the group sees
     barsX = 0, barsY = 300,
 }
@@ -353,7 +389,7 @@ end
 local popup
 -- countTo: a moment the second line counts down to, in tenths of a second.
 function DK.Popup(text, sub, untilMs, color, countTo)
-    popup = { ends = untilMs, color = color or { 0.2, 1, 0.35 }, sub = sub or "", countTo = countTo }
+    popup = { ends = untilMs, color = color or DK.color.pop, sub = sub or "", countTo = countTo }
     ui.pop:SetText(text)
     ui.popSub:SetText(countTo and string.format("%s%.1f s", popup.sub, max(0, countTo - Now()) / 1000) or popup.sub)
 end
@@ -392,9 +428,9 @@ local function GlowFor(control)
     return g
 end
 
-local COLOR_WARN  = { 1, 0.1, 0.05 }   -- buff running out: red
-local COLOR_BURST = { 1, 0.9, 0 }      -- burst, get ready: yellow
-local COLOR_NOW   = { 0.1, 1, 0.1 }    -- burst, press now: green
+local COLOR_WARN  = DK.color.alarm     -- buff running out: red
+local COLOR_BURST = DK.color.ready     -- burst, get ready: yellow
+local COLOR_NOW   = DK.color.now       -- burst, press now: green
 
 local wanted = {}  -- control -> { color, on }
 
@@ -621,7 +657,7 @@ local function UpdateUptime(now, flashOn)
             c.border:SetCenterColor(0, 0, 0, 0.6)
             c.key:SetText(KeyText(where))
         end
-        if flashOn then c.border:SetEdgeColor(1, 0.1, 0.05, 1) else c.border:SetEdgeColor(1, 1, 1, 1) end
+        if flashOn then c.border:SetEdgeColor(COLOR_WARN[1], COLOR_WARN[2], COLOR_WARN[3], 1) else c.border:SetEdgeColor(1, 1, 1, 1) end
         c:SetHidden(false)
     end
 end
@@ -632,7 +668,10 @@ end
 -- Returns { impact, press = {step -> ms after the first skill}, order = {steps by time},
 -- hit = {step -> cast-to-damage delay used} } or nil if the setup has no usable combo.
 -- `other` is the planned setup of a crew member, whose skills are known by `ref`.
-function DK.Plan(other)
+-- The order is found by itself: sorted by the moment each skill has to be pressed, so that everything lands
+-- together. A setup with `manual` is pressed in its own order instead (the player dragged the skills).
+-- `byTime` gives the order found by itself in any case.
+function DK.Plan(other, byTime)
     local set = other or setup
     local steps, list = set.steps, {}
     local function Hit(s) return other and s.hit or (DK.HitDelay(s)) end
@@ -659,14 +698,19 @@ function DK.Plan(other)
             press[i] = s.mode == "fixed" and s.at or (impact - hit[i] - s.lead)
         end
     end
-    table.sort(list, function(a, b)
-        if a == first or b == first then return a == first and b ~= first end
-        if press[a] ~= press[b] then return press[a] < press[b] end
-        return a < b
-    end)
+    if byTime or not set.manual then
+        table.sort(list, function(a, b)
+            if a == first or b == first then return a == first and b ~= first end
+            if press[a] ~= press[b] then return press[a] < press[b] end
+            return a < b
+        end)
+    end
     -- Skills just before the hit target make room, so that it keeps its moment.
     local pos = 1
     for n, i in ipairs(list) do if i == target then pos = n end end
+    -- In an order of the player's own, every skill makes room for the ones after it:
+    -- a skill dragged forward is pressed earlier, it does not hold up the rest.
+    if set.manual and not byTime then pos = #list end
     for n = pos, 3, -1 do
         local before = list[n - 1]
         press[before] = min(press[before], press[list[n]] - GCD * max(1, steps[before].count or 1))
@@ -705,8 +749,8 @@ local textUntil = 0
 
 local function ColorFor(delta)
     local a = abs(delta)
-    if a <= 75 then return "33FF33" elseif a <= 200 then return "FFDD00" end
-    return "FF9900"
+    if a <= 75 then return DK.Hex(DK.color.good) elseif a <= 200 then return DK.Hex(DK.color.ready) end
+    return DK.Hex(DK.color.late)
 end
 
 local function Signed(ms)
@@ -861,7 +905,7 @@ end
 
 local function StartCombo(plan, castAt)
     NewCombo(castAt + plan.impact, plan, false)
-    ui.big:SetText("|cFFC832BURST|r")
+    ui.big:SetText("|c" .. DK.Hex(DK.color.warn) .. "BURST|r")
     textUntil = castAt + DK.sv.textMs
     StepCast(plan.first, castAt)
 end
@@ -910,11 +954,12 @@ local function UpdateBurst(now, flashOn)
             local due = max(combo.impact - combo.offs[i], (combo.stepAt or -1e9) + GCD)
             local quick = combo.follow or combo.practice
             if not where or now > min(t, due + GCD) + (quick and 700 or 1500) then
-                if where and not quick and combo.numCasts < 2 then
-                    -- The first skill was only cast on its own, or the call was not played.
-                    DK.OnComboAbandoned(combo)
+                if where and not quick and not combo.called and combo.numCasts < 2 then
+                    -- The first skill was only cast on its own: that was no burst.
                     DK.StopCombo()
                 else
+                    -- A called burst always runs to its end, also for a leader who presses nothing:
+                    -- the group is on its way, and the bars stay until the hit.
                     combo.done[i] = true
                 end
             elseif now >= t then
@@ -1023,13 +1068,9 @@ local function OnUpdate()
             st.shownAt = nil
             if dead then st.castAt, st.fallbackEnd = nil, nil end      -- buffs are gone
         end
-        if combo then
-            -- The group is only told if the burst can no longer happen: skills already cast still land.
-            if not combo.follow and not combo.practice and now < combo.impact and not combo.casts[combo.target] then
-                DK.OnComboAbandoned(combo)
-            end
-            combo = nil
-        end
+        -- I cannot press any more, but a called burst always runs out: its bar stays until the hit.
+        -- A combo I started alone just ends.
+        if combo and not ((combo.called or combo.follow) and now <= combo.impact + 1500) then combo = nil end
     end
     if textUntil > 0 and now > textUntil then
         textUntil = 0
@@ -1068,9 +1109,9 @@ function DK.SetMoving(on)
     combo, popup, textUntil = nil, nil, 0
     ClearText()
     ui.pop:SetText(on and DK.CALL or "")
-    ui.pop:SetColor(0.2, 1, 0.35, 1)
+    ui.pop:SetColor(DK.color.pop[1], DK.color.pop[2], DK.color.pop[3], 1)
     ui.popSub:SetText("")
-    if on then ui.big:SetText("|c33FF33+12 ms|r") end
+    if on then ui.big:SetText("|c" .. DK.Hex(DK.color.good) .. "+12 ms|r") end
     -- Back to the normal camera, if the mouse pointer was only there for dragging.
     local scenes = SCENE_MANAGER
     if not on and DK.gaveCursor and scenes and scenes.IsShowing and scenes:IsShowing("hudui") then scenes:SetInUIMode(false) end
@@ -1098,6 +1139,7 @@ function DK.Test()
     end
     DK.Popup(DK.CALL, "Test", Now() + 1500)
     DK.TeamPreview(plan and combo.impact)
+    DK.AgonyPreview()
     if plan or next(loc) then Msg("Test: buff warnings for 4 s and a practice burst. Press each skill when its key flashes green.")
     else Msg("|cFF9900Nothing to test yet:|r none of the skills in your setup are on your bars. Type /topg plan to choose them.") end
 end
@@ -1224,6 +1266,7 @@ local function Slash(arg)
     elseif cmd == "grouptest" then DK.GroupTest()
     elseif cmd == "builds" then DK.ShowBuilds()
     elseif cmd == "plan" then DK.ShowPlanner()
+    elseif cmd == "bars" then DK.SetUpBars()
     elseif cmd == "crew" and rest == "load" then DK.LoadCrew()
     elseif cmd == "crew" and rest == "share" then DK.ShareCrew()
     elseif cmd == "crew" and rest == "off" then DK.LeaveCrewPlan()
@@ -1231,7 +1274,7 @@ local function Slash(arg)
     else
         Msg("/topg opens the settings, /topg plan the combo planner (skills and timings). Also: /topg status, test, move, reset (forget measured hit times)")
         Msg("Group: /topg lead (I am the burst leader), /topg crown (give the lead back), /topg call, /topg grouptest, /topg builds")
-        Msg("Crew plan: /topg plan (leader: plan everyone), /topg crew load, /topg crew add @name, /topg crew share, /topg crew off (back to my own setup)")
+        Msg("Crew plan: /topg plan (leader: plan everyone), /topg crew load, /topg crew add @name, /topg crew share, /topg crew off (back to my own setup), /topg bars (set up my bars as the leader planned)")
     end
 end
 
@@ -1262,35 +1305,73 @@ local function Greet()
     end
 end
 
--- A character seen for the first time: use setup 1 if it fits the bars, otherwise start an empty
--- setup of its own, so that picking skills here never overwrites another character's setup.
+-- The buff warnings of `from` whose skills are on my bars, copied into `to`.
+local function TakeBuffs(to, from)
+    local n = 0
+    for _, b in ipairs(from and from.buffs or {}) do
+        if b.name ~= "" and Locate(b.name) and n < DK.MAX_BUFFS then
+            n = n + 1
+            to.buffs[n] = ZO_DeepTableCopy(b)
+        end
+    end
+    return to
+end
+
+-- A new setup of this character's own, named after it. The setup it used before stays as it is;
+-- only the buff warnings that fit this character's bars are taken along.
+function DK.NewCharSetup()
+    local sv = DK.sv
+    local base, name, n = zo_strformat("<<1>>", GetUnitName("player")), nil, 1
+    local function Taken(text)
+        for _, s in ipairs(sv.setups) do if s.name == text then return true end end
+        return false
+    end
+    name = base
+    while Taken(name) do
+        n = n + 1
+        name = base .. " " .. n
+    end
+    local index = #sv.setups + 1
+    sv.setups[index] = TakeBuffs(DK.NewSetup(name), setup)
+    sv.charSetup[GetCurrentCharacterId()] = index
+    DK.Reload()
+    if DK.RefreshSettings then DK.RefreshSettings() end
+    return sv.setups[index]
+end
+
+-- A character seen for the first time. Setup 1 is used only if its burst combo fits the bars; otherwise
+-- the character gets an empty setup of its own, so that picking skills here never changes the setup
+-- of another character. (One shared buff skill, like a heal over time, is not a reason to share a setup.)
 local function FirstVisit()
     local sv, char = DK.sv, GetCurrentCharacterId()
     if sv.charSetup[char] or #DK.SlottedNames() == 0 then return end
-    local one, empty, onBar = sv.setups[1], true, false
-    for _, list in ipairs({ one.buffs, one.steps }) do
-        for _, e in ipairs(list) do
-            if e.name ~= "" then
-                empty = false
-                if Locate(e.name) then onBar = true end
-            end
+    local one, empty, steps, stepOn, buffOn = sv.setups[1], true, 0, false, false
+    for _, b in ipairs(one.buffs) do
+        if b.name ~= "" then
+            empty = false
+            if Locate(b.name) then buffOn = true end
         end
     end
-    local index = 1
-    if not empty and not onBar then
-        if sv.fresh and #sv.setups == 1 then
-            sv.setups[1] = DK.NewSetup("My setup")      -- the untouched example does not fit this character
-        else
-            index = #sv.setups + 1
-            sv.setups[index] = DK.NewSetup(zo_strformat("<<1>>", GetUnitName("player")))
-            Msg("New empty setup \"" .. sv.setups[index].name .. "\" for this character, because none of the skills of \""
-                .. one.name .. "\" are on your bars. Type |cFFC832/topg plan|r to set up your skills, or |cFFC832/topg|r to choose another setup.")
-            sv.told = sv.told or {}
-            sv.told[char] = true
+    for _, s in ipairs(one.steps) do
+        if s.name ~= "" then
+            empty, steps = false, steps + 1
+            if Locate(s.name) then stepOn = true end
         end
+    end
+    local fits = empty or stepOn or (steps == 0 and buffOn)
+    if fits then
+        sv.charSetup[char] = 1
+    elseif sv.fresh and #sv.setups == 1 then
+        sv.setups[1] = TakeBuffs(DK.NewSetup("My setup"), one)     -- the untouched example does not fit this character
+        sv.charSetup[char] = 1
+    else
+        local new = DK.NewCharSetup()
+        Msg("New empty setup \"" .. new.name .. "\" for this character, because the burst combo of \""
+            .. one.name .. "\" is not on your bars. Type |cFFC832/topg plan|r to set up your skills, or |cFFC832/topg|r to choose another setup.")
+        sv.told = sv.told or {}
+        sv.told[char] = true
     end
     sv.fresh = nil
-    sv.charSetup[char] = index
     DK.Reload()
     if DK.RefreshSettings then DK.RefreshSettings() end
 end
@@ -1310,6 +1391,9 @@ local function OnLoaded(_, addon)
     if addon ~= DK.addon then return end
     EM:UnregisterForEvent(DK.name, EVENT_ADD_ON_LOADED)
     DK.sv = ZO_SavedVars:NewAccountWide("DKPerfect_SV", 1, nil, DK.defaults)
+    for group, c in pairs(DK.sv.colors or {}) do
+        if COLOR_GROUPS[group] and type(c) == "table" and c[1] and c[2] and c[3] then DK.SetColor(group, c[1], c[2], c[3]) end
+    end
     if not DK.sv.setups then
         DK.sv.fresh = DK.sv.names == nil        -- not an update from version 1
         DK.sv.setups = { FirstSetup(DK.sv) }
@@ -1317,6 +1401,7 @@ local function OnLoaded(_, addon)
     DK.Reload()
     BuildUI()
     DK.BuildTeam()
+    DK.BuildAgony()
     DK.InitGroup()
     if DK.BuildSettings then DK.BuildSettings() end
 

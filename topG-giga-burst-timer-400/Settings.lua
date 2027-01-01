@@ -158,13 +158,41 @@ function DK.BuildSettings()
           func = DK.FromMenu(function() DK.GroupTest() end) },
     }
 
+    local function Color(name, tip, group)
+        return { type = "colorpicker", name = name, tooltip = tip, default = DK.BaseColor(group),
+                 getFunc = function() return DK.GetColor(group) end,
+                 setFunc = function(r, g, b) DK.SetColor(group, r, g, b) end }
+    end
+    local colorMenu = {
+        { type = "description", text = "The colors of everything the addon shows on your screen: the lists, the bars, the flashing keys and the big texts. "
+            .. "Chat messages and this menu keep their colors." },
+        Color("Good", "Ready, on time, immune, \"press now\" and the group burst call. Standard: green.", "good"),
+        Color("Attention", "Not ready, late, in crowd control, BLOCK and \"get ready\". Standard: gold.", "warn"),
+        Color("Warning", "A buff that is running out, and a press that was far too early or too late. Standard: red and orange.", "alarm"),
+        { type = "button", name = "Standard colors", tooltip = "Sets all three back to green, gold and red.", func = function()
+            DK.SetColor("good") DK.SetColor("warn") DK.SetColor("alarm")
+            DK.RefreshSettings()
+        end },
+    }
+
     local teamMenu = {
-        { type = "description", text = "Two small lists for the whole group: everyone's ultimate, and a bar for every burst combo that is running. "
-            .. "They show the members who have this addon in version 2.5.0 or newer. Drag them with \"Move windows\"." },
+        { type = "description", text = "Small lists for the whole group: everyone's ultimate, a bar for every burst combo that is running, "
+            .. "everyone's immovable potion and everyone's crowd control. The first two show the members who have this addon in version 2.5.0 or newer. "
+            .. "Drag them with \"Move windows\"." },
         Check("Show everyone's ultimate", "Each member's ultimate and how full it is. Green means ready.", "ultShow"),
         Check("Show a bar for every combo", "A bar appears when a member starts their burst combo and runs out at the moment their damage lands. "
             .. "The white line is the group's moment. Green lands with the group; gold with +0.4 lands 0.4 s after it, so that player can still adjust.", "barsShow"),
-        Check("Share my ultimate and my combo", "Without this the others do not see you in their lists.", "teamShare"),
+        Check("Show everyone's immovable potion", "For the leader: every member's potion of immovability. The bar and the seconds show how long it still runs, "
+            .. "the percentage how much of the fight it was up. Green: up. Gold: not up. Grey: dead or too far away to see. "
+            .. "It is read from the group directly, so the members need no addon.", "potShow"),
+        Check("Show everyone's crowd control", "For the leader: who is stunned, feared or otherwise out of control, and who is immune, each with a bar that runs down. "
+            .. "Gold: in crowd control. Green: immune (after breaking free, or by an immovable potion). White: not immune. Grey: dead or too far away. "
+            .. "Reliable for members who have this addon in version 2.10.0 or newer; for the others it shows what the game lets you see.", "ccShow"),
+        Check("Warn me to block against Rush of Agony", "A big BLOCK when an enemy's Rush of Agony set pulls you or someone next to you. "
+            .. "The pull comes 0.8 s after the set triggers and can be blocked. A member who is pulled tells the group, so everyone is warned.", "agonyWarn"),
+        Check("Show when the enemies' Rush of Agony is ready", "A small list of the enemies whose Rush of Agony was seen. The set works once every 8 seconds: "
+            .. "green with a bar means this enemy cannot pull yet, gold means the pull can come again. The line on top shows the next possible pull.", "agonyShow"),
+        Check("Share my ultimate, combo and crowd control", "Without this the others do not see you in their lists, and you do not tell them about a pull.", "teamShare"),
         { type = "dropdown", name = "My ultimate in the list", choices = { "Automatic", "Front bar", "Back bar" },
           tooltip = "Automatic: the ultimate of your setup, otherwise the one on your front bar.",
           choicesValues = { "auto", "front", "back" }, default = def.ultBar,
@@ -225,6 +253,7 @@ function DK.BuildSettings()
         { type = "submenu", name = "Burst combo", controls = burstMenu },
         { type = "submenu", name = "Group burst", controls = groupMenu },
         { type = "submenu", name = "Group overview", controls = teamMenu },
+        { type = "submenu", name = "Colors", controls = colorMenu },
         { type = "description", text = DK.Libraries },
     }))
     local function Ours(panel) return panel and panel.GetName and panel:GetName() == "DKPerfectPanel" end

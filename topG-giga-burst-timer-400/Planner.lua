@@ -12,14 +12,17 @@ local SCENE = "DKPerfectPlanner"
 local ME = "*me"                            -- my own setup, as an entry in the list of players
 local MISSING = "/esoui/art/icons/icon_missing.dds"
 local FRAME = "EsoUI/Art/ActionBar/abilityFrame64_"
-local ROWS, ROW_H = 11, 26                  -- players in the list
-local TOP_H = 280                           -- height of the skill tree and the ability list
-local LIST_ROWS, LIST_H = 16, 64            -- abilities of one skill line
-local BAR_Y = 48 + TOP_H + 8                -- where the two skill bars start
-local TL_ROWS, TL_H, TL_NAME, TL_BAR, TL_X = 7, 16, 106, 230, 612
+local PAD = 24                              -- distance of everything from the edge of the right panel
+local ROWS, ROW_H = 10, 28                  -- players in the list
+local TOP_H = 220                           -- height of the skill tree and the ability list
+local LIST_ROWS, LIST_H = 16, 60            -- abilities of one skill line
+local BAR_Y = 50 + TOP_H + 12               -- where the two skill bars start
+local COL2 = 504                            -- where the right column starts
+local LINE = 32                             -- distance between two lines of controls
+local TL_ROWS, TL_H, TL_NAME, TL_BAR, TL_X = 7, 17, 104, 226, 614
 
 local scene, left, right
-local ui = { people = {}, bar = {}, list = {}, listHead = {}, lines = {}, tuners = {} }
+local ui = { people = {}, bar = {}, order = {}, list = {}, listHead = {}, lines = {}, tuners = {}, stack = {} }
 local picked = ME                           -- whose plan is open: ME or an @name
 local sel = 1                               -- the bar slot being edited: 1-6 front bar, 7-12 back bar
 local lineKey, lineText = 0, nil            -- skill line shown in the list; -1: the skills on the bars
@@ -159,13 +162,25 @@ local function ToggleCombo(c)
     Changed(c)
 end
 
--- This skill starts the combo from now on. When the others are pressed follows from their hit times.
-local function MakeFirst(c)
-    local i = c.step[sel]
-    if not i or i == c.first then return end
-    local steps = c.set.steps
-    table.insert(steps, 1, table.remove(steps, i))
-    if c.set.target == i then c.set.target = 1 elseif c.set.target < i then c.set.target = c.set.target + 1 end
+-- The press order is the order of the setup: a skill moves from one place in it to another.
+local function MoveOrder(c, from, to)
+    if not c.plan or from == to or not c.plan.order[from] or not c.plan.order[to] then return end
+    local order, rest = {}, {}
+    for n, i in ipairs(c.plan.order) do order[n] = c.set.steps[i] end
+    for i, s in ipairs(c.set.steps) do
+        if Filled(c.e, s) and not c.place[i] then rest[#rest + 1] = s end      -- on no bar: they stay at the end
+    end
+    local target = c.set.steps[c.target]
+    table.insert(order, to, table.remove(order, from))
+    for i = 1, DK.MAX_STEPS do c.set.steps[i] = order[i] or rest[i - #order] or DK.NewStep() end
+    for i, s in ipairs(c.set.steps) do if s == target then c.set.target = i end end
+    c.set.manual = true
+    Changed(c)
+end
+
+-- Back to the order the addon finds by itself.
+local function AutoOrder(c)
+    c.set.manual = nil
     Changed(c)
 end
 
@@ -188,9 +203,42 @@ local function ToggleBuff(c)
     Changed(c)
 end
 
--- Crew plans only: which skill sits in the chosen bar slot. ref 0 empties it.
-local function PutSkill(c, ref)
-    if c.e.mine or c.bars[sel] == ref then return end
+local function IsUltimateSlot(b) return (b - 1) % 6 == 5 end
+local function GameSlot(b) return (b - 1) % 6 + 3, b > 6 and HOTBAR_CATEGORY_BACKUP or HOTBAR_CATEGORY_PRIMARY end
+
+-- My own bars are the real ones: the skill goes into the chosen slot in the game (free, outside combat).
+-- Only a skill I have in this morph can go there; for any other the window says what is to do.
+local function PutOwn(c, ref)
+    if IsUnitInCombat("player") then DK.Notice("Your bars can only be changed outside combat.") return end
+    if ref ~= 0 then
+        local state, todo = DK.SkillState(ref)
+        if state == "respec" then
+            DK.Notice("You do not have it like this yet: " .. todo .. " in the skills window of the game (changing it there is free), then click it here again.")
+            return
+        elseif state ~= "slot" then
+            DK.Notice(todo .. ".")
+            return
+        end
+    end
+    local before = table.concat(c.bars, ",")
+    DK.SlotOwn(sel, ref)
+    zo_callLater(function()
+        if table.concat(DK.MyBars(), ",") == before then
+            DK.Notice("The game did not change the slot. It only works outside combat.")
+        end
+        DK.RefreshPlanner()
+    end, 1500)
+end
+
+-- Which skill sits in the chosen bar slot. ref 0 empties it. ult: the skill is an ultimate (nil: not known).
+local function PutSkill(c, ref, ult)
+    if c.bars[sel] == ref then return end
+    if ref ~= 0 and ult ~= nil and ult ~= IsUltimateSlot(sel) then
+        DK.Notice(ult and "An ultimate goes into an ultimate slot: click the last slot of a bar first."
+            or "This slot is for an ultimate: click one of the five skill slots first.")
+        return
+    end
+    if c.e.mine then PutOwn(c, ref) return end
     local i, j = c.step[sel], c.buff[sel]
     if ref ~= 0 then
         for b = 1, 12 do
@@ -216,8 +264,6 @@ local function PutSkill(c, ref)
 end
 
 -- Drag and drop: a skill changes places with the one in another slot of the two bars.
-local function IsUltimateSlot(b) return (b - 1) % 6 == 5 end
-local function GameSlot(b) return (b - 1) % 6 + 3, b > 6 and HOTBAR_CATEGORY_BACKUP or HOTBAR_CATEGORY_PRIMARY end
 
 -- My own bars are the real ones: the two slots change places in the game, the way its own skills
 -- window does it (one request to the server, free of charge, only outside combat).
@@ -308,9 +354,9 @@ local function Suggest(c)
     local plan
     if e.mine then
         DK.Reload()
-        plan = DK.Plan()
+        plan = DK.Plan(nil, true)
     else
-        plan = DK.Plan(set)
+        plan = DK.Plan(set, true)
     end
     if not plan then return end
     local ordered, names, late, unknown = {}, {}, 0, 0
@@ -326,6 +372,7 @@ local function Suggest(c)
         end
     end
     Write(ordered)
+    set.manual = nil
     Changed(c)
     local text = "Suggested press order: " .. table.concat(names, " > ") .. ". "
     if late <= 50 then text = text .. "Everything lands in the same moment."
@@ -433,11 +480,13 @@ local function SkillSquare(parent, size, x, y, onClick)
 end
 
 -- ref 0 or nil: an empty slot.
-local function SetSquare(sq, ref, selected, gold)
+local function SetSquare(sq, ref, selected, gold, dim)
     local has = ref ~= nil and ref ~= 0
     sq.ref = has and ref or nil
     sq.icon:SetHidden(not has)
     if has then sq.icon:SetTexture(DK.RefIcon(ref) or MISSING) end
+    sq.icon:SetDesaturation(dim and 1 or 0)
+    sq.icon:SetAlpha(dim and 0.45 or 1)
     sq.mark:SetHidden(sq.gone or not (selected or gold))
     if selected then sq.mark:SetEdgeColor(1, 1, 1, 1) elseif gold then sq.mark:SetEdgeColor(1, 0.78, 0.2, 1) end
 end
@@ -451,16 +500,26 @@ end
 -- A value with - and + . Shift makes ten steps at once.
 --   value(c): the text, or nil if the line does not apply   change(c, dir, factor)   enabled(c)
 local function Tuner(x, y, label, value, change, enabled)
-    local t = { value = value, enabled = enabled }
-    t.label = Text(right, "ZoFontGame", x, y, 226, 25)
+    local t = { value = value, enabled = enabled, x = x }
+    t.label = Text(right, "ZoFontGame", x, y, 226, 28)
     t.label:SetText(label)
-    t.text = Text(right, "ZoFontGameBold", x + 274, y, 86, 25, TEXT_ALIGN_CENTER)
+    t.text = Text(right, "ZoFontGameBold", x + 276, y, 84, 28, TEXT_ALIGN_CENTER)
     local function Click(dir)
         local c = Context()
         if t.value(c) ~= nil and (not t.enabled or t.enabled(c)) then change(c, dir, IsShiftKeyDown() and 10 or 1) end
     end
-    t.minus = Button(right, "-", 40, x + 230, y, function() Click(-1) end)
+    t.minus = Button(right, "-", 40, x + 232, y, function() Click(-1) end)
     t.plus = Button(right, "+", 40, x + 364, y, function() Click(1) end)
+    local parts = { { t.label, 0 }, { t.text, 276 }, { t.minus, 232 }, { t.plus, 364 } }
+    t.place = function(newY, shown)
+        for _, part in ipairs(parts) do
+            part[1]:SetHidden(not shown)
+            if shown then
+                part[1]:ClearAnchors()
+                part[1]:SetAnchor(TOPLEFT, right, TOPLEFT, x + part[2], newY)
+            end
+        end
+    end
     ui.tuners[#ui.tuners + 1] = t
     return t
 end
@@ -527,26 +586,26 @@ local function BuildLeft()
     left:SetAnchor(BOTTOMRIGHT, panel, BOTTOMRIGHT, -20, -15)
     left:SetMouseEnabled(true)
     left:SetHidden(true)
-    local title = Text(left, "ZoFontHeader3", 16, 2, 300, 30)
+    local title = Text(left, "ZoFontHeader3", 18, 4, 300, 30)
     title:SetModifyTextType(MODIFY_TEXT_TYPE_UPPERCASE)
     title:SetText("Players")
     local divider = WM:CreateControlFromVirtual(DK.name .. "PlannerDivider", left, "ZO_LeftPanel_HorizontalDivider")
-    divider:SetAnchor(TOPLEFT, left, TOPLEFT, 10, 35)
-    divider:SetAnchor(TOPRIGHT, left, TOPRIGHT, -20, 35)
+    divider:SetAnchor(TOPLEFT, left, TOPLEFT, 12, 38)
+    divider:SetAnchor(TOPRIGHT, left, TOPRIGHT, -22, 38)
     for i = 1, ROWS do
         local row = WM:CreateControl(nil, left, CT_CONTROL)
-        row:SetDimensions(340, ROW_H)
-        row:SetAnchor(TOPLEFT, left, TOPLEFT, 10, 48 + (i - 1) * ROW_H)
+        row:SetDimensions(328, ROW_H)
+        row:SetAnchor(TOPLEFT, left, TOPLEFT, 16, 54 + (i - 1) * ROW_H)
         row:SetMouseEnabled(true)
         local strip = WM:CreateControlFromVirtual(DK.name .. "PlannerRow" .. i .. "BG", row, "ZO_ThinListBgStrip")
         strip:SetAnchorFill(row)
         strip:SetHidden(i % 2 == 0)
         local icon = WM:CreateControl(nil, row, CT_TEXTURE)
-        icon:SetDimensions(ROW_H - 2, ROW_H - 2)
-        icon:SetAnchor(TOPLEFT, row, TOPLEFT, 4, 1)
+        icon:SetDimensions(ROW_H - 4, ROW_H - 4)
+        icon:SetAnchor(TOPLEFT, row, TOPLEFT, 6, 2)
         local r = { row = row, icon = icon }
-        r.text = Text(row, "ZoFontGameShadow", ROW_H + 8, 0, 140, ROW_H)
-        r.status = Text(row, "ZoFontGameSmall", 176, 0, 160, ROW_H, TEXT_ALIGN_RIGHT)
+        r.text = Text(row, "ZoFontGameShadow", ROW_H + 10, 0, 134, ROW_H)
+        r.status = Text(row, "ZoFontGameSmall", 174, 0, 148, ROW_H, TEXT_ALIGN_RIGHT)
         row:SetHandler("OnMouseUp", function(_, _, upInside)
             if not upInside or not r.name then return end
             PlaySound(SOUNDS.DEFAULT_CLICK)
@@ -558,13 +617,13 @@ local function BuildLeft()
         ui.people[i] = r
     end
     -- Planning ahead: any player can be added by name, in the group or not.
-    local y = 48 + ROWS * ROW_H + 4
-    local hint = Text(left, "ZoFontGameSmall", 12, y, 340, 18)
+    local y = 54 + ROWS * ROW_H + 12
+    local hint = Text(left, "ZoFontGameSmall", 18, y, 326, 18)
     Paint(hint, ZO_NORMAL_TEXT)
     hint:SetText("Leader: plan for any player, in your group or not:")
     local back = WM:CreateControlFromVirtual(DK.name .. "PlannerAddBG", left, "ZO_EditBackdrop")
-    back:SetDimensions(250, 28)
-    back:SetAnchor(TOPLEFT, left, TOPLEFT, 12, y + 20)
+    back:SetDimensions(236, 28)
+    back:SetAnchor(TOPLEFT, left, TOPLEFT, 18, y + 24)
     local edit = WM:CreateControlFromVirtual(DK.name .. "PlannerAdd", back, "ZO_DefaultEditForBackdrop")
     edit:SetMaxInputChars(40)
     if edit.SetDefaultText then edit:SetDefaultText("@name") end
@@ -576,11 +635,11 @@ local function BuildLeft()
     end
     edit:SetHandler("OnEnter", function() Add() Refresh() end)
     ui.add = edit
-    ui.addButton = Button(left, "Add", 80, 270, y + 20, Add)
-    ui.load = Button(left, "Load crew", 166, 10, y + 56, function() DK.LoadCrew() end)
-    ui.shareAll = Button(left, "Share with crew", 166, 184, y + 56, function() DK.ShareCrew() end)
-    ui.shareOne = Button(left, "Share with player", 166, 10, y + 90, function() if picked ~= ME then DK.ShareCrew(picked) end end)
-    ui.delete = Button(left, "Delete plan", 166, 184, y + 90, function()
+    ui.addButton = Button(left, "Add", 80, 264, y + 24, Add)
+    ui.load = Button(left, "Load crew", 160, 16, y + 64, function() DK.LoadCrew() end)
+    ui.shareAll = Button(left, "Share with crew", 160, 184, y + 64, function() DK.ShareCrew() end)
+    ui.shareOne = Button(left, "Share with player", 160, 16, y + 100, function() if picked ~= ME then DK.ShareCrew(picked) end end)
+    ui.delete = Button(left, "Delete plan", 160, 184, y + 100, function()
         if picked ~= ME then DK.sv.crew[picked], DK.crewState[picked] = nil, nil end
         picked = ME
     end)
@@ -610,16 +669,16 @@ end
 ---------------------------------------------------------------------------
 local function ListRow(child)
     local row = WM:CreateControl(nil, child, CT_CONTROL)
-    row:SetDimensions(550, LIST_H)
+    row:SetDimensions(545, LIST_H)
     local r = { row = row, sq = {}, label = {} }
-    local function Use(sq) if sq.ref then PutSkill(Context(), sq.ref) end end
+    local function Use(sq) if sq.ref then PutSkill(Context(), sq.ref, r.ult) end end
     -- The base skill, then its two morphs: a click puts that one into the chosen bar slot.
-    r.sq[1] = SkillSquare(row, 52, 4, 6, Use)
-    r.label[1] = Text(row, "ZoFontGameLargeBold", 62, 6, 150, 52)
-    r.sq[2] = SkillSquare(row, 44, 222, 10, Use)
-    r.label[2] = Text(row, "ZoFontGame", 270, 10, 112, 44)
-    r.sq[3] = SkillSquare(row, 44, 388, 10, Use)
-    r.label[3] = Text(row, "ZoFontGame", 436, 10, 112, 44)
+    r.sq[1] = SkillSquare(row, 48, 6, 6, Use)
+    r.label[1] = Text(row, "ZoFontGameLargeBold", 64, 6, 140, 48)
+    r.sq[2] = SkillSquare(row, 40, 214, 10, Use)
+    r.label[2] = Text(row, "ZoFontGame", 262, 10, 112, 40)
+    r.sq[3] = SkillSquare(row, 40, 384, 10, Use)
+    r.label[3] = Text(row, "ZoFontGame", 432, 10, 110, 40)
     for n = 1, 3 do r.label[n]:SetMaxLineCount(2) end
     return r
 end
@@ -634,7 +693,7 @@ local function BuildTree(container)
         ZO_IconHeader_Setup(control, open)
     end, nil, nil, nil, 0)
     tree:AddTemplate("DKPerfectPlannerNavEntry", function(_, control, data)
-        control:SetText(data.text)
+        control:SetText(data.key == -1 and picked == ME and "My burst combo" or data.text)
     end, function(control, data, selected)
         control:SetSelected(selected)
         if selected then
@@ -647,7 +706,7 @@ local function BuildTree(container)
     local menu = "EsoUI/Art/MainMenu/menuBar_skills_"
     local bars = tree:AddNode("ZO_IconHeader", { text = "Player", up = menu .. "up.dds", down = menu .. "down.dds", over = menu .. "over.dds" },
         nil, SOUNDS.SKILL_TYPE_SELECTED)
-    tree:AddNode("DKPerfectPlannerNavEntry", { key = -1, text = "Skills on their bars" }, bars, SOUNDS.SKILL_LINE_SELECTED)
+    ui.barsNode = tree:AddNode("DKPerfectPlannerNavEntry", { key = -1, text = "Skills on their bars" }, bars, SOUNDS.SKILL_LINE_SELECTED)
     local headers = {}
     for _, line in ipairs(DK.SkillLines()) do
         local skillType = floor(line.key / 1000)
@@ -665,19 +724,20 @@ local function BuildTree(container)
 end
 
 local function BuildTop()
-    -- Crew: tree of skill lines on the left, the abilities of the chosen line on the right
+    -- Tree of skill lines on the left, the abilities of the chosen line on the right. Its first entry is the
+    -- overview: for a crew member the skills on their bars, for me my burst combo.
     ui.nav = WM:CreateControlFromVirtual(DK.name .. "PlannerNav", right, "ZO_ScrollContainer")
-    ui.nav:SetDimensions(335, TOP_H)
-    ui.nav:SetAnchor(TOPLEFT, right, TOPLEFT, 5, 48)
+    ui.nav:SetDimensions(326, TOP_H)
+    ui.nav:SetAnchor(TOPLEFT, right, TOPLEFT, 12, 50)
     ui.tree = BuildTree(ui.nav)
-    ui.lineName = Text(right, "ZoFontHeader2", 362, 44, 540, 28)
+    ui.lineName = Text(right, "ZoFontHeader2", 364, 48, 540, 28)
     ui.lineName:SetModifyTextType(MODIFY_TEXT_TYPE_UPPERCASE)
     ui.listBox = WM:CreateControlFromVirtual(DK.name .. "PlannerList", right, "ZO_ScrollContainer")
-    ui.listBox:SetDimensions(565, TOP_H - 28)
-    ui.listBox:SetAnchor(TOPLEFT, right, TOPLEFT, 355, 76)
+    ui.listBox:SetDimensions(560, TOP_H - 32)
+    ui.listBox:SetAnchor(TOPLEFT, right, TOPLEFT, 356, 82)
     local child = GetControl(ui.listBox, "ScrollChild")
     child:SetResizeToFitDescendents(false)
-    child:SetWidth(550)
+    child:SetWidth(545)
     ui.listChild = child
     for i = 1, LIST_ROWS do ui.list[i] = ListRow(child) end
     for i = 1, 2 do
@@ -685,33 +745,30 @@ local function BuildTop()
         ui.listHead[i]:SetModifyTextType(MODIFY_TEXT_TYPE_UPPERCASE)
         Paint(ui.listHead[i], ZO_SELECTED_TEXT)
     end
-    ui.listHint = Text(right, "ZoFontGame", 372, 90, 520, 66)
+    ui.listHint = Text(right, "ZoFontGame", 372, 96, 520, 66)
     ui.listHint:SetMaxLineCount(3)
     ui.listHint:SetVerticalAlignment(TEXT_ALIGN_TOP)
     Paint(ui.listHint, ZO_DISABLED_TEXT)
 
-    -- Me: my skills come from my real bars, so this space shows the result instead
-    ui.ownHead = Heading(right, "Your burst combo", 20, 50, 440)
-    ui.ownPlan = Text(right, "ZoFontGame", 20, 78, 450, TOP_H - 40)
+    -- Me, first entry of the tree: my press order, and what does not fit
+    ui.ownPlan = Text(right, "ZoFontGame", 364, 84, 540, TOP_H - 36)
     ui.ownPlan:SetVerticalAlignment(TEXT_ALIGN_TOP)
     ui.ownPlan:SetWrapMode(TEXT_WRAP_MODE_TRUNCATE)
-    ui.ownPlan:SetMaxLineCount(14)
+    ui.ownPlan:SetMaxLineCount(10)
     Paint(ui.ownPlan, ZO_SELECTED_TEXT)
-    ui.ownHelpHead = Heading(right, "How it works", 500, 50, 410)
-    ui.ownHelp = Text(right, "ZoFontGame", 500, 78, 410, 150)
-    ui.ownHelp:SetVerticalAlignment(TEXT_ALIGN_TOP)
-    ui.ownHelp:SetWrapMode(TEXT_WRAP_MODE_TRUNCATE)
-    ui.ownHelp:SetMaxLineCount(8)
-    Paint(ui.ownHelp, ZO_NORMAL_TEXT)
-    ui.ownHelp:SetText("Below are your two skill bars, as they are in the game. Click a skill and choose what it does: "
-        .. "part of your burst combo, a buff warning, or both.\n\nThe first skill of the combo starts it. From then on the key to press "
-        .. "flashes yellow (get ready) and green (now), so that all damage lands in the same moment.\n\nQuick way: press \"Pick burst skills\", "
-        .. "click them all, and the addon suggests the order.\n\nDrag a skill onto another slot to move it on your real bars.")
-    ui.ownOff = Text(right, "ZoFontGameSmall", 500, 236, 410, 48)
+    ui.helpText = "|cC5C29EBelow are your two skill bars. Click a skill there and choose what it does: part of your burst combo, "
+        .. "a buff warning, or both.\n\nOn the left are all skill lines: open one and click a skill or morph to put it into "
+        .. "the bar slot you chose. Greyed-out ones you do not have yet.\n\nQuick way: \"Pick burst skills\", click them all, "
+        .. "and the addon suggests the order.|r"
+    ui.ownOff = Text(right, "ZoFontGameSmall", 364, 84, 540, 50)
     ui.ownOff:SetVerticalAlignment(TEXT_ALIGN_TOP)
     ui.ownOff:SetMaxLineCount(3)
     Paint(ui.ownOff, ZO_ERROR_COLOR)
-    ui.cleanUp = Button(right, "Remove them", 150, 500, 290, function() CleanUp(Context()) end)
+    ui.cleanUp = Button(right, "Remove them", 150, 364, 140, function() CleanUp(Context()) end)
+    -- The setup was made for other skills (another character): start one for this character
+    ui.newSetup = Button(right, "New setup for this character", 240, 364 + 158, 140, function() DK.NewCharSetup() end)
+    -- On a crew plan with planned bars: what is still different, and one button to set it up
+    ui.setBars = Button(right, "Set up my bars like this", 240, 364, 50 + TOP_H - 30, function() DK.SetUpBars() end)
 end
 
 -- What the list shows: { head = text } or { refs = { base, morph, morph } }.
@@ -744,17 +801,51 @@ end
 
 local function DrawTop(c)
     local mine = c.e.mine == true
-    ui.nav:SetHidden(mine)
-    ui.listBox:SetHidden(mine)
-    ui.lineName:SetHidden(mine)
-    for _, control in ipairs({ ui.ownHead, ui.ownPlan, ui.ownHelpHead, ui.ownHelp }) do control:SetHidden(not mine) end
-    local off = mine and #c.off > 0
+    local summary = mine and lineKey == -1
+    if ui.barsNode and ui.barsNode.control then
+        ui.barsNode.control:SetText(mine and "My burst combo" or "Skills on their bars")
+    end
+    ui.listBox:SetHidden(summary)
+    -- My leader planned my bars: what is still different, and one button to set it up.
+    local planned = mine and DK.PlannedBars() or nil
+    local needs = planned and DK.BarNeeds(planned) or {}
+    local off = summary and #needs == 0 and #c.off > 0
+    -- None of the combo is on my bars: this setup belongs to other skills, most likely to another character.
+    local hasSteps = false
+    for _, s in ipairs(c.set.steps) do hasSteps = hasSteps or Filled(c.e, s) end
+    local other = off and hasSteps and c.plan == nil
+    ui.ownPlan:SetHidden(not summary)
     ui.ownOff:SetHidden(not off)
     ui.cleanUp:SetHidden(not off)
-    if mine then
+    ui.newSetup:SetHidden(not other)
+    ui.setBars:SetHidden(not (summary and #needs > 0))
+    if summary then
         ui.listHint:SetHidden(true)
-        ui.ownPlan:SetText(DK.PlanText())
-        if off then ui.ownOff:SetText("In your setup, but no longer on your bars: " .. table.concat(c.off, ", ")) end
+        local text, top, count = DK.PlanText(), 84, 10
+        if #needs > 0 then
+            local lines = {}
+            for i, item in ipairs(needs) do
+                if i <= 6 then lines[#lines + 1] = (item.state == "slot" and "|cFFFFFF" or "|cFF9900") .. item.todo .. "|r" end
+            end
+            if #needs > 6 then lines[#lines + 1] = "... and " .. (#needs - 6) .. " more" end
+            ui.lineName:SetText("Your leader planned your bars")
+            text, count = table.concat(lines, "\n"), 7
+        else
+            ui.lineName:SetText("Your burst combo")
+            if other then
+                ui.ownOff:SetText("The setup \"" .. c.set.name .. "\" is for other skills: none of its combo is on your bars. "
+                    .. "Start a new setup for this character - \"" .. c.set.name .. "\" stays as it is.")
+            elseif off then
+                ui.ownOff:SetText("In your setup, but no longer on your bars: " .. table.concat(c.off, ", "))
+            end
+            if off then top, count = 178, 5
+            elseif not c.plan then text = text .. "\n\n" .. ui.helpText end
+        end
+        ui.ownPlan:SetText(text)
+        ui.ownPlan:SetMaxLineCount(count)
+        ui.ownPlan:SetDimensions(540, count * 18 + 6)
+        ui.ownPlan:ClearAnchors()
+        ui.ownPlan:SetAnchor(TOPLEFT, right, TOPLEFT, 364, top)
         return
     end
     local data, hint = ListData(c)
@@ -778,15 +869,18 @@ local function DrawTop(c)
             r.row:SetHidden(false)
             r.row:ClearAnchors()
             r.row:SetAnchor(TOPLEFT, ui.listChild, TOPLEFT, 0, y)
+            r.ult = d.refs.ult
             for n = 1, 3 do
                 local ref = d.refs[n]
                 local isChosen = ref ~= nil and ref == chosen
+                -- For my own bars: greyed out what I do not have in this morph.
+                local dim = mine and ref ~= nil and DK.SkillState(ref) ~= "slot"
                 HideSquare(r.sq[n], ref == nil)
-                SetSquare(r.sq[n], ref, isChosen)
+                SetSquare(r.sq[n], ref, isChosen, nil, dim)
                 r.label[n]:SetHidden(ref == nil)
                 if ref then
                     r.label[n]:SetText(DK.RefName(ref))
-                    Paint(r.label[n], isChosen and ZO_SELECTED_TEXT or ZO_NORMAL_TEXT)
+                    Paint(r.label[n], isChosen and ZO_SELECTED_TEXT or dim and ZO_DISABLED_TEXT or ZO_NORMAL_TEXT)
                 end
             end
             y = y + LIST_H
@@ -802,13 +896,18 @@ end
 ---------------------------------------------------------------------------
 local function BarX(b)
     local n = (b - 1) % 6                   -- 0-4 the skills, 5 the ultimate
-    return (b > 6 and 450 or 20) + n * 62 + (n == 5 and 14 or 0)
+    return (b > 6 and COL2 - 46 or PAD) + n * 62 + (n == 5 and 14 or 0)
+end
+
+-- The icon that follows the mouse while a skill is dragged.
+local function StartDrag(ref)
+    ui.ghost.icon:SetTexture(DK.RefIcon(ref) or MISSING)
+    ui.ghost:SetHidden(false)
 end
 
 local function BuildBottom()
-    Heading(right, "Front bar", 20, BAR_Y, 380)
-    Heading(right, "Back bar", 450, BAR_Y, 380)
-    -- The icon that follows the mouse while a skill is dragged
+    Heading(right, "Front bar", PAD, BAR_Y, 380)
+    Heading(right, "Back bar", COL2 - 46, BAR_Y, 380)
     local ghost = WM:CreateTopLevelWindow(DK.name .. "PlannerGhost")
     ghost:SetDimensions(48, 48)
     ghost:SetMouseEnabled(false)
@@ -824,7 +923,7 @@ local function BuildBottom()
     ui.ghost = ghost
     for b = 1, 12 do
         local x = BarX(b)
-        local sq = SkillSquare(right, 56, x, BAR_Y + 26, function()
+        local sq = SkillSquare(right, 56, x, BAR_Y + 28, function()
             sel = b
             -- While burst skills are being picked, every click puts the skill into the combo or takes it out.
             if ui.picking then ToggleCombo(Context()) end
@@ -832,8 +931,7 @@ local function BuildBottom()
         sq.frame:SetHandler("OnDragStart", function()
             if not sq.ref then return end
             ui.drag = b
-            ghost.icon:SetTexture(DK.RefIcon(sq.ref) or MISSING)
-            ghost:SetHidden(false)
+            StartDrag(sq.ref)
         end)
         sq.frame:SetHandler("OnMouseUp", function()
             local from = ui.drag
@@ -854,16 +952,16 @@ local function BuildBottom()
         sq.order = Text(sq.frame, "ZoFontGameBold", 4, 2, 24, 18)               -- place in the combo
         sq.count = Text(sq.frame, "ZoFontGameBold", 26, 2, 28, 18, TEXT_ALIGN_RIGHT)
         sq.warn = Text(sq.frame, "ZoFontGameSmall", 2, 38, 52, 16, TEXT_ALIGN_CENTER)
-        sq.time = Text(right, "ZoFontGameSmall", x - 3, BAR_Y + 84, 62, 16, TEXT_ALIGN_CENTER)
+        sq.time = Text(right, "ZoFontGameSmall", x - 3, BAR_Y + 88, 62, 16, TEXT_ALIGN_CENTER)
         Paint(sq.order, ZO_SELECTED_TEXT)
         Paint(sq.count, ZO_SELECTED_TEXT)
         ui.bar[b] = sq
     end
 
-    local y = BAR_Y + 104
-    ui.slotName = Text(right, "ZoFontGameBold", 20, y, 640, 24)
+    local y = BAR_Y + 114
+    ui.slotName = Text(right, "ZoFontGameBold", PAD, y, 630, 26)
     -- Quick way: pick all burst skills in a row, then the addon puts them in order
-    ui.pick = Button(right, "", 240, 670, y - 2, function()
+    ui.pick = Button(right, "", 236, 930 - PAD - 236, y - 2, function()
         ui.picking = not ui.picking
         if not ui.picking then Suggest(Context()) end
     end)
@@ -873,8 +971,8 @@ local function BuildBottom()
     local function IsFirst(c) return c.step[sel] == c.first end
     local function IsTarget(c) return c.step[sel] == c.target end
     local function IsFixed(c) local s = Step(c) return s ~= nil and s.mode == "fixed" end
-    ui.combo = Button(right, "", 150, 20, y + 28, function() ToggleCombo(Context()) end)
-    ui.mode = Button(right, "", 186, 176, y + 28, function()
+    ui.combo = Button(right, "", 148, PAD, y + LINE, function() ToggleCombo(Context()) end)
+    ui.mode = Button(right, "", 186, PAD + 156, y + LINE, function()
         local c = Context()
         local s = Step(c)
         if s and not IsFirst(c) and not IsTarget(c) then
@@ -882,7 +980,7 @@ local function BuildBottom()
             if not c.e.mine then Changed(c) end
         end
     end)
-    ui.target = Button(right, "Hit target", 110, 368, y + 28, function()
+    ui.target = Button(right, "Hit target", 106, PAD + 350, y + LINE, function()
         local c = Context()
         local i = c.step[sel]
         if i and c.set.target ~= i then
@@ -892,28 +990,67 @@ local function BuildBottom()
     end)
     ui.modeOn = function(c) return Step(c) ~= nil and not IsFirst(c) and not IsTarget(c) end
     ui.targetOn = function(c) return Step(c) ~= nil and not IsTarget(c) end
-    -- Which skill starts the combo is the one thing the order needs; the rest follows from the hit times.
-    ui.first = Button(right, "Start the combo with this skill", 260, 20, y + 58, function() MakeFirst(Context()) end)
-    ui.firstOn = function(c) return Step(c) ~= nil and not IsFirst(c) end
-    FieldTuner(20, y + 88, "Hits after (ms)", "steps", "hit", 50, 0, 10000, function(c) return not IsFixed(c) or IsTarget(c) or IsFirst(c) end)
-    FieldTuner(20, y + 113, "Fixed time after 1st skill (ms)", "steps", "at", 50, 0, 10000, function(c) return not IsFirst(c) and (IsFixed(c) or IsTarget(c)) end)
-    FieldTuner(20, y + 138, "Land earlier by (ms)", "steps", "lead", 25, 0, 1000, function(c) return not (IsFirst(c) or IsTarget(c) or IsFixed(c)) end)
-    FieldTuner(20, y + 163, "Number of presses", "steps", "count", 1, 1, 10)
+
+    -- The press order: the skills of the combo as a row of icons. Dragging one changes the order.
+    local orderY = y + 2 * LINE + 8
+    ui.orderY = orderY
+    local caption = Text(right, "ZoFontGame", PAD, orderY, 100, 36)
+    Paint(caption, ZO_NORMAL_TEXT)
+    caption:SetText("Press order")
+    for n = 1, DK.MAX_STEPS do
+        local sq = SkillSquare(right, 36, PAD + 104 + (n - 1) * 42, orderY, function(square)
+            if square.slot then sel = square.slot end
+        end)
+        sq.number = Text(sq.frame, "ZoFontGameBold", 3, 1, 20, 16)
+        Paint(sq.number, ZO_SELECTED_TEXT)
+        sq.frame:SetHandler("OnDragStart", function()
+            if not sq.ref then return end
+            ui.dragOrder = n
+            StartDrag(sq.ref)
+        end)
+        sq.frame:SetHandler("OnMouseUp", function()
+            local from = ui.dragOrder
+            if not from then return end
+            ui.dragOrder = nil
+            ghost:SetHidden(true)
+            local over = WM:GetMouseOverControl()
+            for to, other in ipairs(ui.order) do
+                if over == other.frame and to ~= from then
+                    PlaySound(SOUNDS.DEFAULT_CLICK)
+                    MoveOrder(Context(), from, to)
+                    Refresh()
+                    return
+                end
+            end
+        end)
+        ui.order[n] = sq
+    end
+    ui.orderHint = Text(right, "ZoFontGameSmall", PAD + 104, orderY + 40, 330, 16)
+    Paint(ui.orderHint, ZO_DISABLED_TEXT)
+    ui.autoOrder = Button(right, "Best order", 104, PAD + 346, orderY + 38, function() AutoOrder(Context()) end)
+
+    -- The timing of the chosen skill: only the lines that apply are shown
+    ui.stackY = orderY + 72
+    FieldTuner(PAD, ui.stackY, "Hits after (ms)", "steps", "hit", 50, 0, 10000, function(c) return not IsFixed(c) or IsTarget(c) or IsFirst(c) end)
+    FieldTuner(PAD, ui.stackY, "Fixed time after 1st skill (ms)", "steps", "at", 50, 0, 10000, function(c) return not IsFirst(c) and (IsFixed(c) or IsTarget(c)) end)
+    FieldTuner(PAD, ui.stackY, "Land earlier by (ms)", "steps", "lead", 25, 0, 1000, function(c) return not (IsFirst(c) or IsTarget(c) or IsFixed(c)) end)
+    FieldTuner(PAD, ui.stackY, "Number of presses", "steps", "count", 1, 1, 10)
 
     -- Buff warning, right
-    ui.warn = Button(right, "", 190, 500, y + 28, function() ToggleBuff(Context()) end)
-    ui.clear = Button(right, "Empty slot", 110, 700, y + 28, function() PutSkill(Context(), 0) end)
-    FieldTuner(500, y + 60, "Warn before it ends (ms)", "buffs", "warnMs", 100, 0, 8000)
+    ui.warn = Button(right, "", 190, COL2, y + LINE, function() ToggleBuff(Context()) end)
+    ui.clear = Button(right, "Empty slot", 110, COL2 + 200, y + LINE, function() PutSkill(Context(), 0) end)
+    ui.stackY2 = y + 2 * LINE + 4
+    FieldTuner(COL2, ui.stackY2, "Warn before it ends (ms)", "buffs", "warnMs", 100, 0, 8000)
     -- Only for my own buffs: the game's timer is used unless a duration is set here.
-    FieldTuner(500, y + 85, "Fixed duration (s), 0 = automatic", "buffs", "manual", 1, 0, 60, nil, function(c) return c.e.mine == true end)
+    FieldTuner(COL2, ui.stackY2, "Fixed duration (s), 0 = auto", "buffs", "manual", 1, 0, 60, nil, function(c) return c.e.mine == true end)
 
     -- Everyone's timing on one line: all bars end at the hit
-    ui.lineHead = Heading(right, "From the call to the hit: all bars end together", 500, y + 112, 410)
-    ui.lineY = y + 136
+    ui.lineHead = Heading(right, "From the call to the hit", COL2, y + 4 * LINE + 12, 400)
+    ui.lineY = y + 4 * LINE + 42
     for i = 1, TL_ROWS do
         local rowY = ui.lineY + (i - 1) * TL_H
         local row = { ticks = {} }
-        row.name = Text(right, "ZoFontGameSmall", 500, rowY, TL_NAME, TL_H, TEXT_ALIGN_RIGHT)
+        row.name = Text(right, "ZoFontGameSmall", COL2, rowY, TL_NAME, TL_H, TEXT_ALIGN_RIGHT)
         row.bar = Box(right, TL_BAR, 8, TL_X, rowY + 4)
         for n = 1, DK.MAX_STEPS do
             row.ticks[n] = Box(right, 3, 14, TL_X, rowY + 1)
@@ -950,7 +1087,7 @@ local function DrawBottom(c)
     local i, j = c.step[sel], c.buff[sel]
     local step, buff = i and set.steps[i], j and set.buffs[j]
     local where = (sel > 6 and "Back bar, " or "Front bar, ") .. ((sel - 1) % 6 == 5 and "ultimate" or "skill " .. ((sel - 1) % 6 + 1))
-    local text = where .. ": " .. (has and SkillName(c, ref) or e.mine and "empty - slot a skill in the game" or "empty - click a skill in the list above")
+    local text = where .. ": " .. (has and SkillName(c, ref) or "empty - click a skill in the list above")
     if step and i == c.target then text = text .. "  |cFFC832(hit target: the burst lands with this skill)|r" end
     if step and e.mine then
         local hit, learned = DK.HitDelay(step)
@@ -965,21 +1102,44 @@ local function DrawBottom(c)
     ui.mode:SetText(step and step.mode == "fixed" and "Press: at a fixed time" or "Press: line up with burst")
     ui.mode:SetEnabled(ui.modeOn(c))
     ui.target:SetEnabled(ui.targetOn(c))
-    ui.first:SetEnabled(ui.firstOn(c))
     local warns = buff ~= nil and (not e.mine or buff.on)
     ui.warn:SetText(warns and "Buff warning: on" or "Buff warning: off")
     ui.warn:SetEnabled(has)
-    ui.clear:SetHidden(e.mine == true)
     ui.clear:SetEnabled(has)
+    -- Only the lines that apply to the chosen skill are shown, one below the other.
+    local nextY = { [PAD] = ui.stackY, [COL2] = ui.stackY2 }
     for _, t in ipairs(ui.tuners) do
         local value = t.value(c)
         local on = value ~= nil and (not t.enabled or t.enabled(c))
-        t.text:SetText(value or "-")
-        Paint(t.label, on and ZO_NORMAL_TEXT or ZO_DISABLED_TEXT)
-        Paint(t.text, on and ZO_SELECTED_TEXT or ZO_DISABLED_TEXT)
-        t.minus:SetEnabled(on)
-        t.plus:SetEnabled(on)
+        t.shown = on
+        t.place(nextY[t.x], on)
+        if on then
+            nextY[t.x] = nextY[t.x] + LINE
+            t.text:SetText(value)
+            Paint(t.label, ZO_NORMAL_TEXT)
+            Paint(t.text, ZO_SELECTED_TEXT)
+        end
     end
+
+    -- The press order as a row of icons: drag one to another place to change the order.
+    for n, sq in ipairs(ui.order) do
+        local stepIndex = plan and plan.order[n]
+        local s = stepIndex and set.steps[stepIndex]
+        HideSquare(sq, s == nil)
+        sq.number:SetHidden(s == nil)
+        if s then
+            local b
+            for slot = 1, 12 do if c.step[slot] == stepIndex then b = b or slot end end
+            sq.slot = b
+            SetSquare(sq, b and c.bars[b] or s.ref, b == sel, stepIndex == c.target)
+            sq.number:SetText(tostring(n))
+        end
+    end
+    ui.orderHint:SetText(plan and #plan.order > 1 and (set.manual and "your own order - drag to change it" or "best order - drag to change it")
+        or not plan and "empty: click a skill above, then \"In the combo\"" or "")
+    ui.orderHint:ClearAnchors()
+    ui.orderHint:SetAnchor(TOPLEFT, right, TOPLEFT, PAD + 104, ui.orderY + (plan and 40 or 10))
+    ui.autoOrder:SetHidden(not (plan and set.manual))
 
     -- Time line: me first, then everyone with a plan
     local rows, longest = {}, 0
@@ -1055,9 +1215,9 @@ local function BuildRight()
     right:SetAnchor(RIGHT, GuiRoot, RIGHT, 0, 32)       -- the game's right panel
     right:SetMouseEnabled(true)
     right:SetHidden(true)
-    ui.name = Text(right, "ZoFontHeader3", 5, 7, 420, 30)
+    ui.name = Text(right, "ZoFontHeader3", PAD, 10, 410, 30)
     Paint(ui.name, ZO_NORMAL_TEXT)
-    ui.note = Text(right, "ZoFontGameSmall", 430, 12, 485, 20, TEXT_ALIGN_RIGHT)
+    ui.note = Text(right, "ZoFontGameSmall", 440, 15, 466, 20, TEXT_ALIGN_RIGHT)
     Paint(ui.note, ZO_SELECTED_TEXT)
     BuildTop()
     BuildBottom()
@@ -1070,7 +1230,7 @@ function Refresh()
     DrawLeft(people)
     ui.name:SetText(c.e.mine and "You  -  setup: " .. c.set.name or picked .. (c.e.class and c.e.class ~= "" and "  -  " .. c.e.class or ""))
     local note = DK.NoticeText()
-    ui.note:SetText(note ~= "" and note or "Tip: drag a skill onto another slot to move it.")
+    ui.note:SetText(note ~= "" and note or "Tip: open a skill line on the left and click a skill - or drag one to another slot.")
     DrawTop(c)
     DrawBottom(c)
 end

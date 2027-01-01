@@ -9,7 +9,7 @@ local WARN_ON, WARN_OFF = 300, 1900     -- a buff is about to run out / it was p
 local CALL, IMPACT = 2300, 8300         -- the leader calls / everything lands
 local SPAN = 6000                       -- a full combo bar stands for this many ms
 local NAME_W, BAR_W = 60, 170
-local RED, YELLOW, GREEN, GOLD = { 1, 0.1, 0.05 }, { 1, 0.9, 0 }, { 0.1, 1, 0.1 }, { 1, 0.78, 0.2 }
+local RED, YELLOW, GREEN, GOLD = DK.color.alarm, DK.color.ready, DK.color.now, DK.color.warn
 local MISSING = "/esoui/art/icons/icon_missing.dds"
 local DELTAS = { 12, -40, 90, 5 }       -- sample "how early or late was my press", ms
 
@@ -221,7 +221,7 @@ end
 
 local function Hex(delta)
     local a = math.abs(delta)
-    return a <= 75 and "33FF33" or a <= 200 and "FFDD00" or "FF9900"
+    return DK.Hex(a <= 75 and DK.color.good or a <= 200 and DK.color.ready or DK.color.late)
 end
 
 local function DrawUlt(i, name, pct)
@@ -271,7 +271,7 @@ function DK.PreviewTick(t, flashOn)
         local age = t - WARN_ON
         local scale = age < 180 and (1.7 - 0.7 * age / 180) or (1 + 0.06 * math.sin(age / 70))
         p.warn:SetDimensions(46 * scale, 46 * scale)
-        if flashOn then p.warnBorder:SetEdgeColor(1, 0.1, 0.05, 1) else p.warnBorder:SetEdgeColor(1, 1, 1, 1) end
+        if flashOn then p.warnBorder:SetEdgeColor(RED[1], RED[2], RED[3], 1) else p.warnBorder:SetEdgeColor(1, 1, 1, 1) end
         Flash(scene.buffButton, RED, flashOn)
     end
 
@@ -280,7 +280,7 @@ function DK.PreviewTick(t, flashOn)
     p.pop:SetText(called and DK.CALL or "")
     p.popSub:SetText(called and "Leader" or "")
     if called then
-        if (t % 300) < 170 then p.pop:SetColor(0.2, 1, 0.35, 1) else p.pop:SetColor(1, 1, 1, 1) end
+        if (t % 300) < 170 then p.pop:SetColor(DK.color.pop[1], DK.color.pop[2], DK.color.pop[3], 1) else p.pop:SetColor(1, 1, 1, 1) end
     end
 
     -- 3. My keys, one after the other, and how well each press was timed

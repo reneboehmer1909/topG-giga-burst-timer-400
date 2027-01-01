@@ -361,7 +361,7 @@ local function ApplyPlan(from, plan)
         return missing[#missing]
     end
     local set = DK.NewSetup("Crew plan (" .. from .. ")")
-    set.crewChar, set.target = char, plan.target
+    set.crewChar, set.target, set.bars, set.manual = char, plan.target, plan.bars, plan.manual
     for i, p in ipairs(plan.steps) do
         if p.ref then
             local s = set.steps[i]
@@ -397,9 +397,149 @@ local function ApplyPlan(from, plan)
     DK.UseSetup(index)
     DK.Msg("Crew plan from |cFFC832" .. from .. "|r is active. Your own setups are unchanged. Type /topg crew off to go back.")
     if #missing > 0 then DK.Msg("|cFF9900Not on your bars:|r " .. table.concat(missing, ", ")) end
+    if set.bars and #DK.BarNeeds(set.bars) > 0 then
+        DK.Msg("Your leader also planned your skill bars. Type |cFFC832/topg bars|r to set them up (or look at them with /topg plan).")
+    end
     Changed()
     return mask
 end
+
+---------------------------------------------------------------------------
+-- My bars the way the leader planned them
+---------------------------------------------------------------------------
+-- What differs between my bars and the planned ones. Every entry says what can be done about it:
+--   "slot"    I have the skill in this morph: it only has to go into the slot
+--   "respec"  I have to buy the skill or change its morph first (free in the game's skills window)
+--   "missing" nothing the addon can help with (skill line not active, skill unknown)
+-- Can I put this skill on my bars right now?  "slot": yes.  Otherwise the second value says what is to do.
+function DK.SkillState(ref)
+    local id, name = floor(ref / 2), DK.RefName(ref)
+    local skillType, line, skill, morph
+    if ref % 2 == 1 then skillType, line, skill = GetSkillAbilityIndicesFromCraftedAbilityId(id)
+    else skillType, line, skill, morph = GetSpecificSkillAbilityKeysByAbilityId(id) end
+    if not skillType or skillType == 0 or not line or line == 0 or not skill or skill == 0 then
+        return "missing", name .. ": not found among your skills"
+    elseif not select(3, GetSkillLineDynamicInfo(skillType, line)) then
+        return "missing", name .. ": activate the skill line " .. zo_strformat("<<1>>", GetSkillLineNameById(GetSkillLineId(skillType, line))) .. " first"
+    elseif not IsSkillAbilityPurchased(skillType, line, skill) then
+        return "respec", "buy " .. name
+    elseif morph and GetProgressionSkillCurrentMorphSlot(GetProgressionSkillProgressionId(skillType, line, skill)) ~= morph then
+        return "respec", "change the morph to " .. name
+    end
+    return "slot"
+end
+
+function DK.BarNeeds(bars)
+    local mine, needs = DK.MyBars(), {}
+    for b = 1, 12 do
+        local ref = bars[b] or 0
+        if ref ~= 0 and mine[b] ~= ref then
+            local name = DK.RefName(ref)
+            local where = (b > 6 and "back bar " or "front bar ") .. ((b - 1) % 6 == 5 and "ultimate" or "slot " .. ((b - 1) % 6 + 1))
+            local state, todo = DK.SkillState(ref)
+            needs[#needs + 1] = { b = b, ref = ref, name = name, where = where, state = state, todo = todo or "put " .. name .. " into " .. where }
+        end
+    end
+    return needs
+end
+
+local barsWanted            -- planned bars I asked to be set up; what becomes possible later is slotted by itself
+local barsUntil = 0
+
+-- Changes my real bars from `cur` to `want` (twelve slots each): one request to the server, the way the
+-- game's skills window does it. Free, only outside combat.
+local function SendBars(cur, want)
+    PrepareSkillPointAllocationRequest(SKILL_POINT_ALLOCATION_MODE_PURCHASE_ONLY, RESPEC_PAYMENT_TYPE_GOLD)
+    for b = 1, 12 do
+        if want[b] ~= cur[b] then
+            local slot, bar = (b - 1) % 6 + 3, b > 6 and HOTBAR_CATEGORY_BACKUP or HOTBAR_CATEGORY_PRIMARY
+            local ref = want[b]
+            if ref == 0 then AddHotbarSlotChangeToAllocationRequest(slot, bar, ACTION_TYPE_NOTHING, 0)
+            elseif ref % 2 == 1 then AddHotbarSlotChangeToAllocationRequest(slot, bar, ACTION_TYPE_CRAFTED_ABILITY, floor(ref / 2))
+            else AddHotbarSlotChangeToAllocationRequest(slot, bar, ACTION_TYPE_ABILITY, floor(ref / 2)) end
+        end
+    end
+    SendSkillPointAllocationRequest()
+end
+
+-- One skill into one slot of my real bars (0 empties the slot). A skill that is already on that bar
+-- changes places with the one in the slot.
+function DK.SlotOwn(b, ref)
+    local cur, want = DK.MyBars(), DK.MyBars()
+    local first = b > 6 and 7 or 1
+    for o = first, first + 5 do
+        if o ~= b and ref ~= 0 and want[o] == ref then want[o] = cur[b] end
+    end
+    want[b] = ref
+    SendBars(cur, want)
+end
+
+-- Puts every planned skill that I own in the right morph into its slot. One request to the server, as the
+-- game's skills window does it; free, only outside combat. Returns how many were slotted and what is left.
+local function SlotPlanned(bars)
+    local needs = DK.BarNeeds(bars)
+    local cur, want, n = DK.MyBars(), DK.MyBars(), 0
+    for _, item in ipairs(needs) do
+        if item.state == "slot" then want[item.b] = item.ref n = n + 1 end
+    end
+    -- A skill can be on a bar only once: its old slot on that bar becomes free.
+    for _, item in ipairs(needs) do
+        if item.state == "slot" then
+            local first = item.b > 6 and 7 or 1
+            for b = first, first + 5 do
+                if b ~= item.b and want[b] == item.ref then want[b] = 0 end
+            end
+        end
+    end
+    if n > 0 then SendBars(cur, want) end
+    local left = {}
+    for _, item in ipairs(needs) do if item.state ~= "slot" then left[#left + 1] = item end end
+    return n, left
+end
+
+-- The planned bars of the crew plan I am on, or nil.
+function DK.PlannedBars()
+    local set = DK.Setup()
+    return set.crewChar and set.bars or nil
+end
+
+-- /topg bars, and the button in the planner.
+function DK.SetUpBars()
+    local bars = DK.PlannedBars()
+    if not bars then DK.Notice("There are no planned bars: your burst leader has not sent you a plan with bars.") return end
+    if IsUnitInCombat("player") then DK.Notice("Bars can only be set up outside combat.") return end
+    local n, left = SlotPlanned(bars)
+    barsWanted, barsUntil = bars, GetGameTimeMilliseconds() + 600000
+    local respec, todo = 0, {}
+    for _, item in ipairs(left) do
+        todo[#todo + 1] = item.todo
+        if item.state == "respec" then respec = respec + 1 end
+    end
+    if #left == 0 then
+        barsWanted = nil
+        DK.Notice(n > 0 and n .. " skill(s) put on your bars. Your bars are as your leader planned." or "Your bars are already as your leader planned.")
+        return
+    end
+    DK.Notice((n > 0 and n .. " skill(s) put on your bars. " or "") .. "Still to do: " .. table.concat(todo, "; ") .. "."
+        .. (respec > 0 and " The respec window of the game is opening: make these changes there and confirm. The addon then puts the skills on your bars." or ""))
+    -- The game's own respec, started from its skills window, is free. The player makes and confirms the changes there.
+    if respec > 0 and StartSkillRespecFromUI then StartSkillRespecFromUI() end
+end
+
+-- After a respec or any change of my skills: slot what has become possible.
+local function OnSkillsChanged()
+    if not barsWanted or GetGameTimeMilliseconds() > barsUntil or IsUnitInCombat("player") then return end
+    if DK.PlannedBars() ~= barsWanted then barsWanted = nil return end
+    local n, left = SlotPlanned(barsWanted)
+    if #left == 0 then
+        barsWanted = nil
+        DK.Notice("Your bars are as your leader planned.")
+    elseif n > 0 then
+        DK.Notice(n .. " more skill(s) put on your bars.")
+    end
+    if DK.RefreshPlanner then DK.RefreshPlanner() end
+end
+DK.OnSkillsChanged = OnSkillsChanged
 
 function DK.LeaveCrewPlan()
     local set = DK.Setup()
@@ -520,7 +660,13 @@ function DK.ShareCrew(name)
             if not entry then SetState(m.name, "|cFF9900no plan - press Load crew first|r")
             elseif not HasSteps(entry) then SetState(m.name, "|cFF9900no burst skills planned|r")
             else
-                StartJob(m.name, PLAN, Pack(PackSetup({}, entry.setup)))
+                local out = PackSetup({}, entry.setup)
+                -- Since 2.7.0: also where each skill should sit, twelve slots. Older versions do not read this far.
+                if not entry.bars then entry.bars = DK.PlanBars(entry) end
+                for b = 1, 12 do out[#out + 1] = entry.bars[b] or 0 out[#out + 1] = 21 end
+                -- Since 2.7.1: the leader put the skills into an order of their own.
+                out[#out + 1] = entry.setup.manual and 1 or 0 out[#out + 1] = 1
+                StartJob(m.name, PLAN, Pack(out))
                 SetState(m.name, "sending ...")
                 sent = sent + 1
             end
@@ -615,7 +761,23 @@ local function OnMessage(tag, kind, id, words)
         if not leader or not AreUnitsEqual(tag, leader) then return end
         if not DK.sv.crewAccept then Answer(name, id, DECLINED) return end
         if kind == REQUEST then replyDue = { name = name, id = id }     -- same id on a retry: parts that arrived still count
-        else pending = { from = name, id = id, plan = ReadSetup(Reader(words)) } end
+        else
+            local read = Reader(words)
+            local plan = ReadSetup(read)
+            -- Newer leaders also send the bars they planned for me.
+            local ok, bars = pcall(function()
+                local t, any = {}, false
+                for b = 1, 12 do
+                    t[b] = read(21)
+                    any = any or t[b] ~= 0
+                end
+                return any and t or nil
+            end)
+            plan.bars = ok and bars or nil
+            local known, manual = pcall(read, 1)
+            plan.manual = known and manual == 1 or nil
+            pending = { from = name, id = id, plan = plan }
+        end
     elseif DK.IsLeader() then
         if kind == LOADOUT then OnLoadout(name, tag, words) else OnResult(name, id, words) end
     end
@@ -688,6 +850,8 @@ function DK.UpdateCrew(now, busy)
 end
 
 function DK.InitCrew(LGB, handler)
+    -- A finished respec may have made planned skills available.
+    EVENT_MANAGER:RegisterForEvent(DK.name .. "Bars", EVENT_SKILL_RESPEC_RESULT, function() zo_callLater(OnSkillsChanged, 1000) end)
     nextId = GetGameTimeMilliseconds() % 16
     local p = handler:DeclareProtocol(PROTOCOL_ID, PROTOCOL_NAME)
     p:AddField(LGB.CreateNumericField("kind", { minValue = 0, maxValue = 3 }))

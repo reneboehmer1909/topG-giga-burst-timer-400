@@ -204,10 +204,6 @@ function DK.OnLeaderStep(combo)
     end
 end
 
-function DK.OnComboAbandoned(combo)
-    if combo.announced then SendBurst(CANCEL) end
-end
-
 -- The longest burst combo in my group: mine, and that of every member whose plan I know.
 function DK.LongestCombo()
     local mine = DK.Plan()
@@ -399,6 +395,7 @@ function DK.UpdateGroup(now)
     DK.UpdateCrew(now, busy or DK.TeamQueued())
     DK.UpdateTeam(now, busy or (DK.CrewBusy() and not IsUnitInCombat("player")))
     DK.UpdateBuilds(now)
+    DK.UpdateAgony(now)
     UpdateBeacon(now)
 end
 
@@ -409,7 +406,7 @@ function DK.InitGroup()
         local ok, result, handler = pcall(function()
             local handler = LGB:RegisterHandler(DK.name)
             handler:SetDisplayName(DK.addon)
-            handler:SetDescription("Shares the moment the group burst should land, everyone's ultimate and, on request, SuperStar builds.")
+            handler:SetDescription("Shares the moment the group burst should land, everyone's ultimate and crowd control, enemy Rush of Agony pulls and, on request, SuperStar builds.")
             local p = handler:DeclareProtocol(PROTOCOL_ID, PROTOCOL_NAME)
             p:AddField(LGB.CreateNumericField("kind", { minValue = 0, maxValue = 3 }))
             p:AddField(LGB.CreateNumericField("id", { minValue = 0, maxValue = 7 }))
@@ -426,6 +423,8 @@ function DK.InitGroup()
             if not teamOk then protocolError = tostring(teamError) end
             local buildOk, buildError = pcall(DK.InitBuilds, LGB, handler)
             if not buildOk then protocolError = tostring(buildError) end
+            local agonyOk, agonyError = pcall(DK.InitAgony, LGB, handler)
+            if not agonyOk then protocolError = tostring(agonyError) end
         end
     end
 
