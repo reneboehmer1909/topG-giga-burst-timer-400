@@ -263,6 +263,11 @@ function DK.BuildSettings()
         { type = "colorpicker", name = "Color of the beam", tooltip = "The color of the beam, for everyone. Standard: red.", default = { r = 1, g = 0.1, b = 0.1, a = 1 },
           getFunc = function() return sv.aimColor[1], sv.aimColor[2], sv.aimColor[3] end,
           setFunc = function(r, g, b) if r and g and b then sv.aimColor = { r, g, b } end end },
+        Check("Ring on the ground around the beam", "The ring at the foot of the beam, in the beam's color. Switch it off to show the beam alone, for you and for everyone in your group. "
+            .. "Members who still have version 2.23.0 always see the ring.", "aimRing"),
+        Slider("Radius of the ring (m)", "How wide the target is. A member who stands inside the ring sees the beam and the ring in green: they are in the target. "
+            .. "The ring lies at the height of whoever stands nearest to the place (the game does not tell an addon how high the ground is); "
+            .. "where nobody stands it lies at the height you stood at.", "aimRadius", 1, 20, 0.5),
         Check("Show me the leader's aim beam", "The beam your burst leader puts where they look. Switch it off if you do not want to see it.", "aimSee"),
     }
 

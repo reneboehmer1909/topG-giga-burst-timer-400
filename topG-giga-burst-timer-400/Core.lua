@@ -7,7 +7,7 @@
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
 -- build is the AddOnVersion of the manifest: the number the group compares to tell who has a newer version.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.23.0", build = 2230,
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.24.0", build = 2240,
     url = "https://github.com/reneboehmer1909/topG-giga-burst-timer-400/releases/latest" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
@@ -150,6 +150,8 @@ DK.defaults = {
     aimHeight = 40,       -- metres
     aimRange = 28,        -- the farthest it stands from me, metres
     aimColor = { 1, 0.1, 0.1 },
+    aimRing = true,       -- the ring on the ground at the foot of the beam
+    aimRadius = 5,        -- its radius in metres: who stands inside is in the target
     aimSee = true,        -- show me the burst leader's aim beam
     aimDC = true,         -- as burst leader: the beam also when my Dark Convergence set triggers
     aimDCSecs = 4,        -- for this many seconds

@@ -359,6 +359,7 @@ function DK.OnGroupData(tag, data)
         else                                        -- someone asks who leads (after a loading screen or /reloadui)
             if iClaimed and CanSend() then outbox.claim = { kind = CLAIM, id = 0, copies = 2, ends = Now() + 8000 } end
             styleSent = {}                          -- and needs the look of my calls again
+            DK.AimAgain()
         end
         return
     end
@@ -572,8 +573,9 @@ function DK.InitGroup()
     end)
     local warned = false
     EM:RegisterForEvent(DK.name .. "Group", EVENT_GROUP_MEMBER_JOINED, function()
-        -- New members need to know who leads, and what my calls look like.
+        -- New members need to know who leads, and what my calls and my aim beam look like.
         styleSent = {}
+        DK.AimAgain()
         if iClaimed and CanSend() then
             outbox.claim = { kind = CLAIM, id = 0, copies = 2, ends = Now() + 8000 }
         end

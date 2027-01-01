@@ -40,6 +40,13 @@ local setUntil = 0              -- my Dark Convergence triggered: on until then
 local preview = 0               -- /topg test
 local sent                      -- what the group last heard from me: { x, y, z, ends }
 local queued                    -- since when a message waits in LibGroupBroadcast
+-- Since 2.24.0 the leader sets the radius of the ring at the foot of the beam and can switch the ring
+-- off. The fields of the message cannot change any more, so these choices ride on a message without
+-- time left, in its color field: 1 + (1 if the ring is on) + 2 * the radius in half metres.
+-- To 2.23.0 that is "no beam", which is true in that moment: it is only sent while no beam is on.
+local opts = {}                 -- leader's name -> { ring = true or false, radius = metres }
+local optSent                   -- the number my group last heard; nil: nothing yet
+local optQueued                 -- { since, code }: that message waits in LibGroupBroadcast
 local shown                     -- where the beam is drawn right now: { x, y, z }
 local drawnAt = 0
 
@@ -64,7 +71,7 @@ function DK.BuildAim()
     beam, core = NewTexture("beam.dds"), NewTexture("beam.dds")
     ring = { NewTexture("ring.dds"), NewTexture("ring.dds") }
     DK.ui.aimBeam, DK.ui.aimCore, DK.ui.aimRing = beam, core, ring
-    EM:RegisterForEvent(DK.name .. "Aim", EVENT_PLAYER_ACTIVATED, function() told, shown = {}, nil end)
+    EM:RegisterForEvent(DK.name .. "Aim", EVENT_PLAYER_ACTIVATED, function() told, opts, shown = {}, {}, nil end)
     EM:RegisterForEvent(DK.name .. "AimDC", EVENT_COMBAT_EVENT, DK.OnOwnConvergence)
     EM:AddFilterForEvent(DK.name .. "AimDC", EVENT_COMBAT_EVENT, REGISTER_FILTER_ABILITY_ID, CONVERGENCE,
         REGISTER_FILTER_SOURCE_COMBAT_UNIT_TYPE, COMBAT_UNIT_TYPE_PLAYER)
@@ -165,10 +172,38 @@ local function Share(now, ends)
     end
 end
 
+-- Someone is new in the group or has reloaded: they have to hear about my ring.
+function DK.AimAgain() optSent = nil end
+
+-- The group hears the radius of my ring and whether it is shown: once, when that changes and when
+-- someone new has to know.
+local function ShareOptions(now)
+    if optQueued and (DK.sentNow or now - optQueued.since > 3000) then
+        if DK.sentNow then optSent = optQueued.code end
+        optQueued = nil
+    end
+    -- Not while a beam is on or about to be told: this message would take it away.
+    if mine or queued or preview > now or not CanSend() then optQueued = nil return end
+    local code = 1 + (DK.sv.aimRing and 1 or 0) + 2 * floor(DK.sv.aimRadius * 2 + 0.5)
+    if code == optSent then return end
+    if protocol:Send({ x = 0, y = 0, z = 0, left = 0, color = code, width = 2, height = 2 }) then
+        optQueued = optQueued or { since = now }
+        optQueued.code = code
+    end
+end
+
 local function OnAim(tag, data)
     if AreUnitsEqual(tag, "player") then return end
     local name = GetUnitDisplayName(tag)
-    if data.left <= 0 then told[name] = nil return end
+    if data.left <= 0 then
+        if data.color >= 1 then
+            local v = data.color - 1
+            opts[name] = { ring = v % 2 == 1, radius = max(1, floor(v / 2) / 2) }
+        else
+            told[name] = nil
+        end
+        return
+    end
     local c = data.color
     told[name] = {
         x = data.x, y = data.y, z = data.z, ends = GetGameTimeMilliseconds() + data.left,
@@ -186,13 +221,36 @@ local function Hide()
     for _, t in ipairs(ring) do t:SetHidden(true) end
 end
 
+-- How high the ground is at a place. The game does not tell an addon the height of the ground, only
+-- where players stand: so it is the height of the feet of whoever stands nearest to the place, me or
+-- a group member, within reach (cm). If nobody does, the height the leader stood at (y).
+local function GroundY(x, z, y, reach)
+    local best, nearest = y, reach * reach
+    local function Try(tag)
+        local _, ux, uy, uz = GetUnitRawWorldPosition(tag)
+        if not ux or (ux == 0 and uz == 0) then return end
+        local d = (ux - x) ^ 2 + (uz - z) ^ 2
+        if d <= nearest then best, nearest = uy, d end
+    end
+    Try("player")
+    if IsUnitGrouped("player") then
+        local zone = GetUnitZoneIndex("player")
+        for i = 1, GetGroupSize() do
+            local tag = GetGroupUnitTagByIndex(i)
+            if tag and IsUnitOnline(tag) and GetUnitZoneIndex(tag) == zone then Try(tag) end
+        end
+    end
+    return best
+end
+
 -- at: { x, y, z } in the world. The beam glides to a new place instead of jumping.
-local function Draw(now, at, color, width, height)
+local function Draw(now, at, color, width, height, withRing, radius)
     local step = min(1, max(0, now - drawnAt) / 120)
     drawnAt = now
-    if not shown then shown = { x = at.x, y = at.y, z = at.z }
+    local ground = GroundY(at.x, at.z, at.y, max(800, radius * 150))
+    if not shown then shown = { x = at.x, y = ground, z = at.z }
     else
-        shown.x, shown.y, shown.z = shown.x + (at.x - shown.x) * step, shown.y + (at.y - shown.y) * step, shown.z + (at.z - shown.z) * step
+        shown.x, shown.y, shown.z = shown.x + (at.x - shown.x) * step, shown.y + (ground - shown.y) * step, shown.z + (at.z - shown.z) * step
     end
     local x, y, z = WorldPositionToGuiRender3DPosition(shown.x, shown.y, shown.z)
     local heading = GetPlayerCameraHeading()
@@ -206,13 +264,13 @@ local function Draw(now, at, color, width, height)
         if n == 1 then t:SetColor(color[1], color[2], color[3], pulse) else t:SetColor(1, 1, 1, 0.55 * pulse) end
         t:SetHidden(false)
     end
-    local size = max(3, width * 3)
+    local size = radius * 2
     for n, t in ipairs(ring) do
         t:Set3DLocalDimensions(size, size)
         t:Set3DRenderSpaceOrigin(x, y + LIFT, z)
         t:Set3DRenderSpaceOrientation(n == 1 and -HALF_PI or HALF_PI, 0, 0)
         t:SetColor(color[1], color[2], color[3], 1)
-        t:SetHidden(false)
+        t:SetHidden(not withRing)
     end
 end
 
@@ -271,16 +329,23 @@ function DK.UpdateAim(now)
         mine = nil
     end
     Share(now, ends or 0)
+    ShareOptions(now)
 
     if mine then
-        Draw(now, mine, sv.aimColor, sv.aimWidth, sv.aimHeight)
+        Draw(now, mine, sv.aimColor, sv.aimWidth, sv.aimHeight, sv.aimRing, sv.aimRadius)
         return
     end
     -- As a member: the beam of my burst leader.
     local leader = sv.aimSee and not DK.moving and IsUnitGrouped("player") and DK.LeaderTag()
     local t = leader and not AreUnitsEqual(leader, "player") and told[GetUnitDisplayName(leader)]
     if t and now < t.ends and GetUnitZoneIndex(leader) == GetUnitZoneIndex("player") then
-        Draw(now, t, t.color, t.width, t.height)
+        -- A leader on 2.23.0 says nothing about the ring: then it is as wide as that version draws it.
+        local o = opts[GetUnitDisplayName(leader)]
+        local radius = o and o.radius or max(3, t.width * 3) / 2
+        -- I stand inside the ring: for me the beam and the ring are green, I am in the target.
+        local _, mx, _, mz = GetUnitRawWorldPosition("player")
+        local inside = (mx - t.x) ^ 2 + (mz - t.z) ^ 2 <= (radius * 100) ^ 2
+        Draw(now, t, inside and DK.color.good or t.color, t.width, t.height, not o or o.ring, radius)
     else
         Hide()
     end
