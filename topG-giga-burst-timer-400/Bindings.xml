@@ -10,6 +10,9 @@
             <Action name="DKP_GROUP_BUILDS">
                 <Down>DKPerfect.ShowBuilds()</Down>
             </Action>
+            <Action name="DKP_SOLO_LISTS">
+                <Down>DKPerfect.ToggleSolo()</Down>
+            </Action>
         </Category>
     </Layer>
 </Bindings>

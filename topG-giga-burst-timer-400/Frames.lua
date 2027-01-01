@@ -200,8 +200,8 @@ local function Draw(now)
             Add("Member 4", 0, nil, nil, "dead")
         else
             local leader = DK.LeaderTag()
-            for i = 1, GetGroupSize() do
-                local tag = GetGroupUnitTagByIndex(i)
+            for i = 1, DK.MemberCount() do
+                local tag = DK.MemberTag(i)
                 if tag then
                     local me = AreUnitsEqual(tag, "player")
                     local name = me and "You" or Short(GetUnitDisplayName(tag) or "")
@@ -233,7 +233,7 @@ function DK.UpdateFrames(now)
     if now - drawnAt < 100 then return end
     drawnAt = now
     Share(now)
-    if DK.sv.framesShow and (preview or IsUnitGrouped("player")) or drawn then
+    if DK.sv.framesShow and (preview or DK.MemberCount() > 0) or drawn then
         drawn = Draw(now)
     end
 end

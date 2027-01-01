@@ -28,6 +28,7 @@ An Elder Scrolls Online addon for PvP groups: keep your buffs up, and make all b
 **Look and checks**
 - **Colors:** the colors of everything on screen can be chosen: good, attention, warning, the leader beam and the health bars.
 - **Check:** `/topg check` lists in the chat what the game reports, to find out why a warning or a bar did not come. `/topg dump` saves every effect on you and your group for a bug report.
+- **Solo:** the lists normally only show in a group. `/topg solo`, a key or a switch in the settings shows them while you are alone too, with your own row.
 - **Updates:** the addon tells you in the chat when a group member has a newer version, and `/topg update` opens the download page. It cannot update itself: the game lets no addon reach the internet. `update-addon.bat` does it for you outside the game.
 
 Works with any class and any skills. The default setup is a Dragonknight combo.
@@ -74,6 +75,7 @@ In the game, `/topg update` opens the download page, and the chat tells you when
 | `/topg check` | List in the chat what the game reports and what the group tells |
 | `/topg dump` | Save every effect on you and your group members (for a bug report) |
 | `/topg update` | Open the download page of the newest version |
+| `/topg solo` | Show or hide the lists while you are alone |
 
 ## Status
 

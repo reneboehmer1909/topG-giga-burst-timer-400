@@ -504,8 +504,8 @@ local function DrawPots(now)
             Add("Member 3", 0, 45000)
             Add("Member 4")
         else
-            for i = 1, GetGroupSize() do
-                local tag = GetGroupUnitTagByIndex(i)
+            for i = 1, DK.MemberCount() do
+                local tag = DK.MemberTag(i)
                 if tag and IsUnitOnline(tag) then
                     local me = AreUnitsEqual(tag, "player")
                     local m = me and potMine or potTeam[GetUnitDisplayName(tag)]
@@ -754,8 +754,8 @@ local function DrawCC(now)
             Add("Member 3")
             Add("Member 4", nil, nil, nil, nil, nil, nil, "far")
         else
-            for i = 1, GetGroupSize() do
-                local tag = GetGroupUnitTagByIndex(i)
+            for i = 1, DK.MemberCount() do
+                local tag = DK.MemberTag(i)
                 if tag and IsUnitOnline(tag) then
                     local name = GetUnitDisplayName(tag)
                     if AreUnitsEqual(tag, "player") then
@@ -808,8 +808,8 @@ local function DrawUlts(now)
             Add("Member 3", id, 64)
             Add("Member 4", id, 12)
         else
-            for i = 1, GetGroupSize() do
-                local tag = GetGroupUnitTagByIndex(i)
+            for i = 1, DK.MemberCount() do
+                local tag = DK.MemberTag(i)
                 if tag and IsUnitOnline(tag) then
                     local name = GetUnitDisplayName(tag)
                     if AreUnitsEqual(tag, "player") then
@@ -864,7 +864,7 @@ local function DrawBars(now)
     end
     if show then
         -- My own bar counts down from the call on, the others appear with their first press.
-        local mine = combo and (IsUnitGrouped("player") or combo.follow or combo.practice) and (DK.Landing() or combo.impact)
+        local mine = combo and (IsUnitGrouped("player") or combo.follow or combo.practice or DK.sv.soloShow) and (DK.Landing() or combo.impact)
         if mine and now <= mine + 400 then
             Add("You", mine)
             -- Before my first press: a mark on my bar. When the bar has shrunk to it, I start.

@@ -7,7 +7,7 @@
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
 -- build is the AddOnVersion of the manifest: the number the group compares to tell who has a newer version.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.15.0", build = 2150,
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.16.0", build = 2160,
     url = "https://github.com/reneboehmer1909/topG-giga-burst-timer-400/releases/latest" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
@@ -45,6 +45,25 @@ function DK.UpdateText()
     end
     return text .. ". The addon cannot update itself: the game lets no addon reach the internet. It tells you here and in the chat "
         .. "when a group member has a newer version."
+end
+
+-- The players the group lists show: my group - or, with the lists switched on for playing alone, only me.
+function DK.MemberCount()
+    if IsUnitGrouped("player") then return GetGroupSize() end
+    return DK.sv.soloShow and 1 or 0
+end
+
+function DK.MemberTag(i)
+    if IsUnitGrouped("player") then return GetGroupUnitTagByIndex(i) end
+    return "player"
+end
+
+-- Key, /topg solo and the switch in the settings: the lists also while I am not in a group.
+function DK.ToggleSolo()
+    DK.sv.soloShow = not DK.sv.soloShow
+    DK.Msg(DK.sv.soloShow and "The lists are shown while you are alone too (your own row). Type /topg solo again to hide them."
+        or "The lists are only shown in a group again.")
+    if DK.RefreshSettings then DK.RefreshSettings() end
 end
 
 -- Colour code for a text, like "33FF33".
@@ -102,6 +121,7 @@ DK.defaults = {
     ultShow = true,       -- list of everyone's ultimate
     barsShow = true,      -- a bar for every combo that is running
     potList = true,       -- everyone's potion cooldown and potion of immovability
+    soloShow = false,     -- the lists also while I am not in a group (my own row)
     framesShow = true,    -- the slim group frames: name, health, stamina and magicka
     gameFramesOff = true, -- the slim frames take the place of the game's own group frames
     framesSize = 100,     -- size of the slim frames in percent
@@ -1305,12 +1325,13 @@ local function Slash(arg)
     elseif cmd == "check" or cmd == "agony" then DK.AgonyDebug()
     elseif cmd == "dump" then DK.DumpEffects()
     elseif cmd == "update" then DK.OpenUpdate()
+    elseif cmd == "solo" then DK.ToggleSolo()
     elseif cmd == "crew" and rest == "load" then DK.LoadCrew()
     elseif cmd == "crew" and rest == "share" then DK.ShareCrew()
     elseif cmd == "crew" and rest == "off" then DK.LeaveCrewPlan()
     elseif cmd == "crew" and rest:match("^add%s") then DK.AddCrew(rest:sub(5))
     else
-        Msg("/topg opens the settings, /topg plan the combo planner (skills and timings). Also: /topg status, test, move, check (lists in the chat why a warning or a bar did not come), dump (saves every effect on you and your group for a bug report), update (opens the download page), reset (forget measured hit times)")
+        Msg("/topg opens the settings, /topg plan the combo planner (skills and timings). Also: /topg status, test, move, check (lists in the chat why a warning or a bar did not come), dump (saves every effect on you and your group for a bug report), update (opens the download page), solo (the lists also while you are alone), reset (forget measured hit times)")
         Msg("Group: /topg lead (I am the burst leader), /topg crown (give the lead back), /topg call, /topg grouptest, /topg builds")
         Msg("Crew plan: /topg plan (leader: plan everyone), /topg crew load, /topg crew add @name, /topg crew share, /topg crew off (back to my own setup), /topg bars (set up my bars as the leader planned)")
     end
@@ -1479,4 +1500,5 @@ local function OnLoaded(_, addon)
 end
 
 ZO_CreateStringId("SI_BINDING_NAME_DKP_CALL_BURST", "Call group burst (countdown)")
+ZO_CreateStringId("SI_BINDING_NAME_DKP_SOLO_LISTS", "Show or hide the lists while alone")
 EM:RegisterForEvent(DK.name, EVENT_ADD_ON_LOADED, OnLoaded)

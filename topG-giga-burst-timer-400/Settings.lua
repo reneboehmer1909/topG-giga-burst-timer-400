@@ -224,6 +224,7 @@ function DK.BuildSettings()
         { type = "description", text = "Look and checks\n"
             .. "- Colors: the colors of everything on screen, and of the leader beam\n"
             .. "- Move windows (/topg move), Test (/topg test), Check (/topg check), Status (/topg status)\n"
+            .. "- Solo: the lists also while you are alone, with your own row (/topg solo)\n"
             .. "- Updates: a notice when a group member has a newer version, and the download page (/topg update)" },
     }
 
@@ -231,6 +232,8 @@ function DK.BuildSettings()
         { type = "description", text = "Small lists for the whole group: everyone's ultimate, a bar for every burst combo that is running, "
             .. "everyone's potions and everyone's crowd control. The first two show the members who have this addon in version 2.5.0 or newer. "
             .. "Drag them with \"Move windows\"." },
+        Check("Show the lists while alone too", "The lists below normally only show in a group. With this they also show while you are alone, with your own row: "
+            .. "group frames, ultimate, potion, crowd control and your combo bar. Also: /topg solo, or the key under Controls > Keybindings > " .. DK.addon .. ".", "soloShow"),
         { type = "checkbox", name = "Show the slim group frames", tooltip = "One row for each member: the name and the health, and under it two fine lines for stamina (green) and magicka (blue). "
             .. "The health bar is red and flashes below 30%; the burst leader's name is gold; a member too far away to help is faded. "
             .. "Stamina and magicka of a member are told by their own addon, so they need version 2.15.0 or newer (or the library LibGroupResources); "
