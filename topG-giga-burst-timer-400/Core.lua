@@ -7,7 +7,7 @@
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
 -- build is the AddOnVersion of the manifest: the number the group compares to tell who has a newer version.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.19.0", build = 2190,
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.20.0", build = 2200,
     url = "https://github.com/reneboehmer1909/topG-giga-burst-timer-400/releases/latest" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
@@ -106,6 +106,7 @@ DK.defaults = {
     blockX = 0, blockY = -230,
     negateX = 0, negateY = -140,
     stunX = 430, stunY = 110,
+    synX = 430, synY = 350,
     agonyX = 430, agonyY = -60,
     textMs = 2500,        -- how long the +/- text stays after the last press or hit
     autoLearn = true,
@@ -134,9 +135,11 @@ DK.defaults = {
     stunShow = true,      -- which enemies my group has stunned, and when they can be stunned again
     area = {},            -- skill name -> true: its area gets a green frame on the ground
     areaSecs = 0,         -- seconds a frame is shown; 0 = as long as the skill lasts
+    areaAll = false,      -- a frame for every skill with an area, without its own switch
     stackOn = false,      -- as burst leader: a ring around me for the whole group
     stackRadius = 8,      -- its radius in metres
     stackSee = true,      -- show me the burst leader's stack ring
+    synShow = true,       -- the synergies that are on cooldown, for me and the group
     ultBar = "auto",      -- auto | front | back: the ultimate the group sees
     barsX = 0, barsY = 300,
 }
@@ -1202,6 +1205,7 @@ function DK.Test()
     DK.StunPreview()
     DK.FramesPreview()
     DK.AreaPreview()
+    DK.SynergyPreview()
     if plan or next(loc) then Msg("Test: buff warnings for 4 s and a practice burst. Press each skill when its key flashes green.")
     else Msg("|cFF9900Nothing to test yet:|r none of the skills in your setup are on your bars. Type /topg plan to choose them.") end
 end
@@ -1473,6 +1477,7 @@ local function OnLoaded(_, addon)
     DK.BuildStun()
     DK.BuildFrames()
     DK.BuildArea()
+    DK.BuildSynergy()
     DK.InitGroup()
     if DK.BuildSettings then DK.BuildSettings() end
 

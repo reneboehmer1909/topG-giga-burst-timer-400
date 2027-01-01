@@ -212,20 +212,22 @@ function DK.BuildSettings()
     -- One switch for each skill on my bars that has an area. The bars change, so the rows are filled
     -- in when the menu is shown: row 1 is the first such skill, and so on.
     local areaMenu = {
-        { type = "description", text = "A green frame on the ground around the area of your own skills. Below are the skills on your two bars that have an area: "
+        { type = "description", text = "A green frame on the ground around the area of your own skills. Below are the skills on your two bars that have an area (the list follows your bars; a skill you switched on stays in it when you take it off the bars): "
             .. "switch on the ones you want a frame for. It appears when you use the skill and stays for as long as the skill lasts, or for the seconds you set here. "
             .. "A rectangle is drawn in front of you and a circle around you, exactly as large as the game says. "
             .. "For a skill you aim with the crosshair the game does not tell where it was put: its circle is drawn where your crosshair meets the ground, "
             .. "which is only exact on flat ground. \"Test\" shows a sample rectangle and a circle around you." },
         Slider("Show a frame for (seconds)", "How long a frame stays on the ground. 0 means: for as long as the skill lasts.", "areaSecs", 0, 60, 1),
+        Check("Frame for every skill with an area", "Every skill with an area that you use gets a frame, also one you put on your bars later. "
+            .. "The single switches below are then not needed. Only your own skills can get a frame: the game does not tell an addon where the areas of other players are.", "areaAll"),
     }
     for i = 1, 12 do
         local function Skill() return DK.AreaSkills()[i] end
         areaMenu[#areaMenu + 1] = { type = "checkbox", default = false,
             name = function() local s = Skill() return s and s.label or "-" end,
             tooltip = "The frame has the color \"Good\" from the section Colors.",
-            disabled = function() return Skill() == nil end,
-            getFunc = function() local s = Skill() return s ~= nil and sv.area[s.name] == true end,
+            disabled = function() return Skill() == nil or (sv.areaAll and Skill().area ~= nil) end,
+            getFunc = function() local s = Skill() return s ~= nil and (sv.area[s.name] == true or (sv.areaAll and s.area ~= nil)) end,
             setFunc = function(v) local s = Skill() if s then sv.area[s.name] = v and true or nil end end }
     end
 
@@ -245,6 +247,7 @@ function DK.BuildSettings()
             .. "- Combo bars: a bar for every burst combo that is running\n"
             .. "- Crowd control: who is stunned or feared and who is immune, with bars that run down\n"
             .. "- Potions: for every member a flask that shows when their next potion is ready\n"
+            .. "- Synergies: which synergies are on cooldown, for you and every member\n"
             .. "- Group builds: everyone's SuperStar build (/topg builds)" },
         { type = "description", text = "The enemies\n"
             .. "- Block warning: a big BLOCK when an enemy pulls or charges\n"
@@ -287,7 +290,10 @@ function DK.BuildSettings()
             .. "Gold: in crowd control. Green: immune (after breaking free, or by an immovable potion). White: not immune. Grey: dead or too far away. "
             .. "A member is only shown reliably if they have this addon in version 2.10.0 or newer themselves, with sharing switched on. "
             .. "Nothing shown although it should be? Type /topg check and the chat lists what is seen and told.", "ccList"),
-        Check("Share my ultimate, combo and crowd control", "Also your potion cooldown, your stamina and your magicka. Without this the others do not see you in their lists, and you do not tell them about a pull.", "teamShare"),
+        Check("Show synergy cooldowns", "A player can take the same synergy only once every 20 seconds. One row for you and for each member whose addon tells: "
+            .. "the icons of the synergies that are on cooldown, each with the seconds left. A synergy that is ready again is not shown. "
+            .. "Members need version 2.20.0 or newer to be listed.", "synShow"),
+        Check("Share my ultimate, combo and crowd control", "Also your potion and synergy cooldowns, your stamina and your magicka. Without this the others do not see you in their lists, and you do not tell them about a pull.", "teamShare"),
         { type = "dropdown", name = "My ultimate in the list", choices = { "Automatic", "Front bar", "Back bar" },
           tooltip = "Automatic: the ultimate of your setup, otherwise the one on your front bar.",
           choicesValues = { "auto", "front", "back" }, default = def.ultBar,

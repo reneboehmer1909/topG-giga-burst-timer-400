@@ -63,7 +63,8 @@ function DK.AreaOf(id)
     return a
 end
 
--- The skills on my two bars that have an area, in the order of the bars.
+-- The skills on my two bars that have an area, in the order of the bars; after them the skills that
+-- have a switch switched on but are not on the bars right now, so that they can be seen and switched off.
 function DK.AreaSkills()
     local now = GetGameTimeMilliseconds()
     if skills and now - skillsAt < 500 then return skills end
@@ -79,6 +80,14 @@ function DK.AreaSkills()
                 skills[#skills + 1] = { name = name, id = id, area = area, label = name .. "  -  " .. area.text }
             end
         end
+    end
+    local others = {}
+    for name, on in pairs(DK.sv.area or {}) do
+        if on and not seen[name] then others[#others + 1] = name end
+    end
+    table.sort(others)
+    for _, name in ipairs(others) do
+        skills[#skills + 1] = { name = name, label = name .. "  -  not on your bars right now" }
     end
     return skills
 end
@@ -199,11 +208,12 @@ end
 -- (0 there) for as long as the skill lasts.
 function DK.OnAreaCast(_, slot)
     if not slot or slot < FIRST_SLOT or slot > LAST_SLOT then return end
-    local on = DK.sv.area
-    if not on or next(on) == nil then return end
+    local on, all = DK.sv.area or {}, DK.sv.areaAll
+    if not all and next(on) == nil then return end
     local id = DK.SlotAbilityId(slot, GetActiveHotbarCategory())
     local name = id and id > 0 and Clean(GetAbilityName(id)) or ""
-    if name == "" or not on[name] then return end
+    -- With "every skill" switched on no skill needs its own switch, also not one I slot later.
+    if name == "" or not (all or on[name]) then return end
     local area = DK.AreaOf(id)
     if not area then return end
     local own = (DK.sv.areaSecs or 0) * 1000

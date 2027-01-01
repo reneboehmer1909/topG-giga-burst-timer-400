@@ -6,7 +6,7 @@ An Elder Scrolls Online addon for PvP groups: keep your buffs up, and make all b
 - **Buff warnings:** a big icon with the key to press before a buff runs out.
 - **Burst timing:** your skill buttons flash yellow (get ready) and green (press now).
 - **Combo planner:** one window for skills and timings. It shows your two skill bars as they are in the game, with a skill tree and a search box to pick from; a click puts a skill on your real bar. For each skill you choose whether it is part of the burst combo, gets a buff warning, or both. The press order is a row you can drag; until you do, the addon picks the best order. Every character gets its own setup.
-- **Area frames:** a green frame on the ground around the area of the skills you choose. A rectangle is drawn in front of you and a circle around you, exactly as large as the game says; for a skill you aim with the crosshair the circle is an estimate of where it lands. You set how long a frame stays.
+- **Area frames:** a green frame on the ground around the area of the skills you choose. A rectangle is drawn in front of you and a circle around you, exactly as large as the game says; for a skill you aim with the crosshair the circle is an estimate of where it lands. You set how long a frame stays, and one switch gives every area skill a frame. Only your own skills can get one: the game does not tell an addon where the areas of other players are.
 
 **Your group**
 - **Group burst:** the leader calls it with the call key, everyone sees ATTENTION - GROUP BURST, and everyone's own skills are timed to land together. The call waits for the longest combo in the group and always runs to its end, also when the leader presses nothing.
@@ -18,6 +18,7 @@ An Elder Scrolls Online addon for PvP groups: keep your buffs up, and make all b
 - **Combo bars:** a bar for every burst combo that is running. Bars of the same length land together, and a late member is marked with the difference.
 - **Group crowd control:** who is stunned, feared or otherwise out of control and who is immune, each with a bar that runs down. Immunity from a potion of immovability counts: a brewed one puts no visible buff on its drinker, so each member's own addon notices it and tells the group.
 - **Group potions:** one row for each member with a green flask, the name and the seconds until their next potion. Right after a potion the flask is empty and fills up again; full with "ready" means the next potion can be drunk. Each member's own addon tells when they drink.
+- **Synergy cooldowns:** a player can take the same synergy only once every 20 seconds. One row for you and for each member with the icons of the synergies that are on cooldown and the seconds left. Each member's own addon tells which synergy they took.
 - **Group builds:** everyone's SuperStar build in SuperStar's own window (needs the addon SuperStar).
 
 **The enemies**
@@ -85,11 +86,11 @@ In the game, `/topg update` opens the download page, and the chat tells you when
 
 Buff warnings and burst timing have run in the live game. The combo planner and the group features are tested in simulation, with three simulated clients and the real LibGroupBroadcast, and every game function is checked against the official API list. Bug reports are welcome.
 
-Everything added since 2.7.0 (planned bars, the skill tree and search for your own character, the potion list, crowd control, the enemy warnings, markers, colors) is tested in simulation only and has not run in the live game yet. The block warning and the Negate warning find their triggers the way the addon Block Pooky does.
+Everything added since 2.7.0 (planned bars, the skill tree and search for your own character, the potion list, crowd control, the enemy warnings, markers, colors) and since (group frames, area frames, stack ring, kill target, synergy cooldowns) is tested in simulation; of these only the potion cooldown and the area frames have been seen working in the live game so far. The block warning and the Negate warning find their triggers the way the addon Block Pooky does, the synergy cooldowns the way the addon Cooldowns does.
 
-Versions can be mixed in one group: burst calls work with 2.2.0 and newer. The leader hand-over needs 2.4.0, the group lists 2.5.0, group builds and bar positions in crew plans 2.6.0, planned bars 2.7.0, crowd control and the Rush of Agony warning from the group 2.10.0, the Dark Convergence warning from the group 2.11.0, a brewed immovability potion and the stun list 2.12.0, the potion cooldown 2.13.0, the notice about a newer version 2.14.0, stamina and magicka in the group frames 2.15.0, the kill target and the stack ring 2.19.0. The potion list reads the group directly and needs nothing from the members.
+Versions can be mixed in one group: burst calls work with 2.2.0 and newer. The leader hand-over needs 2.4.0, the group lists 2.5.0, group builds and bar positions in crew plans 2.6.0, planned bars 2.7.0, crowd control and the Rush of Agony warning from the group 2.10.0, the Dark Convergence warning from the group 2.11.0, a brewed immovability potion and the stun list 2.12.0, the potion cooldown 2.13.0, the notice about a newer version 2.14.0, stamina and magicka in the group frames 2.15.0, the kill target and the stack ring 2.19.0, the synergy cooldowns 2.20.0. The potion list reads the group directly and needs nothing from the members.
 
-The LibGroupBroadcast protocol IDs 497 to 509 are not reserved yet, so another addon could in theory use the same ones.
+The LibGroupBroadcast protocol IDs 497 to 510 are not reserved yet, so another addon could in theory use the same ones.
 
 ## Disclaimer
 
