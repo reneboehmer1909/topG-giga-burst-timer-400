@@ -20,7 +20,10 @@ local ON_TIME = 200         -- lands this close to the group: green
 local GREEN, GOLD, GREY = DK.color.good, DK.color.warn, { 0.55, 0.55, 0.55 }
 
 -- The buff "Unstoppable" of a potion of immovability: brewed, found or from the alliance war, crown store.
-local POT_IDS = { [45239] = true, [72930] = true, [86698] = true }
+local POT_IDS = { [45239] = true, [72930] = true, [86698] = true, [92416] = true }
+-- A brewed potion has had no buff of its own for a long time: its immunity is the general one, the same
+-- buff as after breaking free, only longer. Breaking free gives 7 seconds.
+local POT_MIN = 8500
 local POT_ICON = "/esoui/art/icons/alchemy/crafting_alchemy_trait_unstoppable_match.dds"
 local POT_W = 50
 local POT_PAUSE = 20000     -- this long out of combat: the next fight is counted from zero
@@ -28,6 +31,14 @@ local potName               -- the buff's name in the language of the game, fals
 local pots = {}             -- name -> { up = ms with the potion, all = ms counted } in this fight
 local potFight = -1e9       -- when I was last in combat
 local potsDrawn = false
+-- A brewed potion of immovability puts no buff on its drinker that anybody could see, not even the
+-- drinker: only its other effects show. So everyone's own addon notices the potion when it is drunk -
+-- the quickslot starts its cooldown - and reads from the potion's link whether it has the effect
+-- "Unstoppable" (number 19 among the effects of a brewed potion) and for how long.
+local UNSTOPPABLE = 19
+local potLinks = {}         -- quickslot -> the potion that was last in it
+local potCooldown = 0       -- cooldown of the quickslot when I last looked
+local potEvent              -- my own brewed potion of immovability: { from, to }
 
 -- Crowd control. Everyone measures their own and tells the group; what the game shows on a member is used too.
 local CC_PROTOCOL_ID, CC_PROTOCOL_NAME = 501, "DKPerfectCC"
@@ -50,8 +61,15 @@ local CC_HOLD = 8000        -- a crowd control without a known end is dropped af
 local CC_NAME_W, CC_BAR_W, CC_TEXT_W = 104, 80, 104
 local WHITE = { 0.85, 0.85, 0.85 }
 local ccProtocol            -- nil if LibGroupBroadcast is missing
-local immuneIds = { [CC_IMMUNE] = true, [45239] = true, [72930] = true, [86698] = true }
-local immuneName            -- the name of the immunity buff in the language of the game, false if unknown
+-- Everything that makes immune to crowd control: the general buff (two numbers), the potions of
+-- immovability (alliance, crown store, old brewed ones) and the poison that gives it.
+local IMMUNE_IDS = { CC_IMMUNE, 28301, 45239, 72930, 86698, 92416, 79458, 79460 }
+local GENERAL_IMMUNE = { [CC_IMMUNE] = true, [28301] = true }
+local immuneIds = {}        -- ability id -> makes immune (other numbers are matched by name, once)
+for _, id in ipairs(IMMUNE_IDS) do immuneIds[id] = true end
+local immuneNames           -- their names in the language of the game
+local generalNames          -- the names of the general buff
+local immEvent              -- an immunity the game reported to me: { id, from, to }
 local ccTeam = {}           -- name -> what that member told: { kind, ccFrom, ccTo, open, immFrom, immTo }
 local ccMine = {}           -- my own state: kind, ccFrom, ccTo, immFrom, immTo
 local ccSent = {}           -- what the group last heard from me
@@ -310,12 +328,74 @@ local function PotName()
     return potName
 end
 
+local function ImmuneNames()
+    if not immuneNames then
+        immuneNames, generalNames = {}, {}
+        for _, id in ipairs(IMMUNE_IDS) do
+            local n = GetAbilityName(id)
+            n = n and n ~= "" and zo_strformat("<<1>>", n)
+            if n then
+                immuneNames[n] = true
+                if GENERAL_IMMUNE[id] then generalNames[n] = true end
+            end
+        end
+    end
+    return immuneNames, generalNames
+end
+
+-- How long a potion makes immune (ms), nil if it does not. The last number of a brewed potion's link
+-- holds its three effects; the seconds stand in the text of the effect.
+local function LinkImmunity(link)
+    if not link or link == "" or GetItemLinkItemType(link) ~= ITEMTYPE_POTION then return nil end
+    local data = tonumber(link:match(":(%d+)|h")) or 0
+    if floor(data / 65536) % 64 ~= UNSTOPPABLE and floor(data / 256) % 64 ~= UNSTOPPABLE and data % 64 ~= UNSTOPPABLE then return nil end
+    -- The shortest time among the effects is the immunity: the other effects run for 40 seconds and more.
+    local secs
+    for index = 1, 3 do
+        local has, text = GetItemLinkTraitOnUseAbilityInfo(link, index)
+        if has and text then
+            for number in text:gmatch("%d+[%.,]?%d*") do
+                local n = tonumber((number:gsub(",", ".")))
+                if n and n >= 3 and n <= 30 and (not secs or n < secs) then secs = n end
+            end
+        end
+    end
+    return (secs or 10.4) * 1000
+end
+
+-- Did I just drink a potion? The quickslot's cooldown has begun.
+local function WatchPotion(now)
+    local slot = GetCurrentQuickslot()
+    if not slot then return end
+    local remain, duration = GetSlotCooldownInfo(slot, HOTBAR_CATEGORY_QUICKSLOT_WHEEL)
+    remain, duration = remain or 0, duration or 0
+    local link = GetSlotItemLink(slot, HOTBAR_CATEGORY_QUICKSLOT_WHEEL)
+    if link and link ~= "" then potLinks[slot] = link end
+    if duration >= 5000 and remain > potCooldown + 1000 and remain > duration - 1500 then
+        local ms = LinkImmunity(potLinks[slot])
+        if ms then potEvent = { from = now, to = now + ms } end
+    end
+    potCooldown = remain
+end
+
 -- The potion on this member: when it began and when it ends (game seconds), or nil.
-local function PotOn(tag)
+local function PotOn(tag, who)
+    local now = GetGameTimeMilliseconds()
+    if tag == "player" or AreUnitsEqual(tag, "player") then
+        if potEvent and potEvent.to > now then return potEvent.from / 1000, potEvent.to / 1000 end
+    else
+        -- A member's own addon told how long they are immune: longer than breaking free gives is a potion.
+        local m = who and ccTeam[who]
+        if m and m.immTo and m.immTo > now and m.immFrom and m.immTo - m.immFrom >= POT_MIN then return m.immFrom / 1000, m.immTo / 1000 end
+    end
     local wanted = PotName()
+    local _, general = ImmuneNames()
     for i = 1, GetNumBuffs(tag) do
         local name, began, ends, _, _, _, _, _, _, _, id = GetUnitBuffInfo(tag, i)
-        if POT_IDS[id] or wanted and name and zo_strformat("<<1>>", name) == wanted then return began, ends end
+        name = name and name ~= "" and zo_strformat("<<1>>", name)
+        if POT_IDS[id] or wanted and name == wanted then return began, ends end
+        -- The general immunity, but longer than breaking free gives it: that was a potion.
+        if (GENERAL_IMMUNE[id] or name and general[name]) and began and ends and (ends - began) * 1000 >= POT_MIN then return began, ends end
     end
 end
 
@@ -331,7 +411,7 @@ local function CountPots(now, dt)
             local p = pots[name] or { up = 0, all = 0 }
             pots[name] = p
             p.all = p.all + dt
-            local _, ends = PotOn(tag)
+            local _, ends = PotOn(tag, name)
             if ends and ends * 1000 > now then p.up = p.up + dt end
         end
     end
@@ -376,7 +456,7 @@ local function DrawPots(now)
                     if IsUnitDead(tag) or not IsUnitInGroupSupportRange(tag) then
                         Add(label, nil, 0, share, true)
                     else
-                        local began, ends = PotOn(tag)
+                        local began, ends = PotOn(tag, name)
                         local left = ends and ends - now / 1000 or 0
                         if left > 0 then Add(label, left, left / max(1, ends - began), share)
                         else Add(label, nil, 0, share) end
@@ -397,12 +477,8 @@ end
 local function IsImmunity(id, name)
     local known = immuneIds[id]
     if known == nil then
-        if immuneName == nil then
-            local n = GetAbilityName(CC_IMMUNE)
-            immuneName = n and n ~= "" and zo_strformat("<<1>>", n) or false
-        end
         name = name and name ~= "" and zo_strformat("<<1>>", name)
-        known = name and (name == immuneName or name == PotName()) or false
+        known = name and ImmuneNames()[name] or false
         immuneIds[id] = known
     end
     return known
@@ -411,7 +487,7 @@ end
 -- What the buffs of this unit say: the crowd control with its begin and end, the immunity with its
 -- begin and end (all in ms). A crowd control without an end comes back with kind and begin only.
 local function ReadCC(tag, now)
-    local kind, ccFrom, ccTo, immFrom, immTo
+    local kind, ccFrom, ccTo, immFrom, immTo, immBy
     for i = 1, GetNumBuffs(tag) do
         local name, began, ends, _, _, _, _, effect, abilityType, _, id = GetUnitBuffInfo(tag, i)
         began, ends = (began or 0) * 1000, (ends or 0) * 1000
@@ -423,16 +499,25 @@ local function ReadCC(tag, now)
                 kind, ccFrom, ccTo = k, began, ends
             end
         elseif ends > now and (not immTo or ends > immTo) and IsImmunity(id, name) then
-            immFrom, immTo = began, ends
+            immFrom, immTo, immBy = began, ends, id
         end
     end
-    return kind, ccFrom, ccTo, immFrom, immTo
+    return kind, ccFrom, ccTo, immFrom, immTo, immBy
 end
 
 -- Some crowd control never shows up as a buff: the game only reports that it hit me.
-function DK.OnCCEvent(_, result, isError, _, _, _, _, _, _, _, hitValue, _, _, _, _, _, abilityId)
+function DK.OnCCEvent(_, result, isError, abilityName, _, _, _, _, _, _, hitValue, _, _, _, _, _, abilityId)
     local now = GetGameTimeMilliseconds()
     if abilityId == BREAK_FREE then ccEvent = nil return end
+    -- An immunity that is not among my buffs (a potion, perhaps) is still reported with its length.
+    if IsImmunity(abilityId, abilityName) then
+        if result == ACTION_RESULT_EFFECT_GAINED_DURATION and hitValue and hitValue >= 300 and hitValue <= 60000 then
+            immEvent = { id = abilityId, from = now, to = now + hitValue }
+        elseif result == ACTION_RESULT_EFFECT_FADED and immEvent and immEvent.id == abilityId then
+            immEvent = nil
+        end
+        return
+    end
     local kind = not isError and not CC_IGNORE[abilityId] and CC_RESULT[result]
     if kind then
         local l = ccLength
@@ -446,7 +531,14 @@ function DK.OnCCEvent(_, result, isError, _, _, _, _, _, _, _, hitValue, _, _, _
 end
 
 local function MyCC(now)
-    local kind, ccFrom, ccTo, immFrom, immTo = ReadCC("player", now)
+    local kind, ccFrom, ccTo, immFrom, immTo, immBy = ReadCC("player", now)
+    local i = immEvent
+    if i and (now >= i.to or IsUnitDead("player")) then immEvent, i = nil, nil end
+    if i and (not immTo or i.to > immTo) then immFrom, immTo, immBy = i.from, i.to, i.id end
+    WatchPotion(now)
+    local p = potEvent
+    if p and (now >= p.to or IsUnitDead("player")) then potEvent, p = nil, nil end
+    if p and (not immTo or p.to > immTo) then immFrom, immTo, immBy = p.from, p.to, "potion" end
     local e = ccEvent
     -- Over: it ran out, I died, immunity began after it, or the game no longer has me stunned.
     if e and (IsUnitDead("player") or (e.ends and now >= e.ends) or now - e.at > CC_HOLD
@@ -455,7 +547,7 @@ local function MyCC(now)
         ccEvent, e = nil, nil
     end
     if e and not kind then kind, ccFrom, ccTo = e.kind, e.at, e.ends end
-    return kind, ccFrom, ccTo, immFrom, immTo
+    return kind, ccFrom, ccTo, immFrom, immTo, immBy
 end
 
 local function Differs(a, b)
@@ -487,10 +579,11 @@ local function UpdateCC(now)
     ccReadAt = now
     local s = ccMine
     local was, wasImmune = s.kind, s.immTo ~= nil
-    s.kind, s.ccFrom, s.ccTo, s.immFrom, s.immTo = MyCC(now)
+    local immBy
+    s.kind, s.ccFrom, s.ccTo, s.immFrom, s.immTo, immBy = MyCC(now)
     if DK.checking and (s.kind ~= was or (s.immTo ~= nil) ~= wasImmune) then
         DK.Msg(string.format("my crowd control: %s, immune: %s%s", s.kind and (CC_NAME[s.kind] .. (s.ccTo and string.format(" %.1f s", (s.ccTo - now) / 1000) or "")) or "none",
-            s.immTo and string.format("%.1f s", (s.immTo - now) / 1000) or "no", share and "  (told to the group)" or "  (not told: " .. (ccProtocol and "sharing is off or no group" or "no LibGroupBroadcast") .. ")"))
+            s.immTo and string.format("%.1f s by %s", (s.immTo - now) / 1000, immBy == "potion" and "my brewed potion" or zo_strformat("<<1>>", GetAbilityName(immBy) or "") .. " (" .. immBy .. ")") or "no", share and "  (told to the group)" or "  (not told: " .. (ccProtocol and "sharing is off or no group" or "no LibGroupBroadcast") .. ")"))
     end
     if share and not ccQueued then
         -- What ran out needs no message: the others count down by themselves.
@@ -542,6 +635,33 @@ local function MemberCC(tag, name, now, near)
         if m.immTo and m.immTo > now and (not immTo or m.immTo > immTo) then immFrom, immTo = m.immFrom, m.immTo end
     end
     return kind, ccFrom, ccTo, immFrom, immTo, open
+end
+
+-- /topg dump: every effect on me and on each group member, as the game shows them to me right now.
+-- Kept in the saved settings, so that what a potion or a stun really looks like can be read afterwards.
+function DK.DumpEffects()
+    local now = GetGameTimeMilliseconds() / 1000
+    local dump = { time = GetTimeString(), version = DK.version, units = {} }
+    local function Read(tag, label)
+        local list, immune = {}, nil
+        for i = 1, GetNumBuffs(tag) do
+            local name, began, ends, _, _, _, _, effect, abilityType, _, id = GetUnitBuffInfo(tag, i)
+            name = zo_strformat("<<1>>", name or "")
+            began, ends = began or 0, ends or 0
+            -- name | number | seconds in all | seconds left | buff (1) or debuff (2) | kind of ability
+            list[#list + 1] = string.format("%s|%d|%.1f|%.1f|%d|%d", name, id or 0, ends - began, ends > 0 and ends - now or 0, effect or 0, abilityType or 0)
+            if IsImmunity(id, name) then immune = string.format("%s (%d), %.1f s left", name, id, ends - now) end
+        end
+        dump.units[#dump.units + 1] = { who = label, near = tag == "player" or IsUnitInGroupSupportRange(tag), effects = list }
+        DK.Msg(string.format("%s: %d effects, %s", label, #list, #list == 0 and "the game shows me nothing for this player" or immune and "immune by " .. immune or "no immunity among them"))
+    end
+    Read("player", "You")
+    for i = 1, GetGroupSize() do
+        local tag = GetGroupUnitTagByIndex(i)
+        if tag and IsUnitOnline(tag) and not AreUnitsEqual(tag, "player") then Read(tag, GetUnitDisplayName(tag)) end
+    end
+    DK.sv.dump = dump
+    DK.Msg("Saved. Type /reloadui so that it is written to the disk.")
 end
 
 local function DrawCC(now)

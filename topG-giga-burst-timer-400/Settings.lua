@@ -176,8 +176,8 @@ function DK.BuildSettings()
     }
 
     local enemyMenu = {
-        { type = "description", text = "What the enemies do to you: a big text when you have to block or stand in a Negate, and a small list of the enemies "
-            .. "whose pull set was seen. Drag the texts and the list with \"Move windows\", see them with \"Test\". "
+        { type = "description", text = "What the enemies do to you: a big text when you have to block or stand in a Negate, a small list of the enemies "
+            .. "whose pull set was seen, and one of the enemies your group has stunned. Drag the texts and the list with \"Move windows\", see them with \"Test\". "
             .. "Something does not show although it should? Type /topg check and the chat lists what the game reports." },
         Check("Warn me to block", "A big BLOCK when an enemy pulls you or someone next to you: Rush of Agony, Dark Convergence, a Dragonknight's chains, "
             .. "Silver Leash, Teleport Strike, Lotus Fan or Ambush. A charge (Stampede, Critical Charge, Critical Rush) shows when its hit lands. "
@@ -188,6 +188,10 @@ function DK.BuildSettings()
         Check("Show when the enemies' pull sets are ready", "A small list of the enemies whose Rush of Agony or Dark Convergence was seen. "
             .. "Rush of Agony works once every 8 seconds, Dark Convergence (DC) once every 25: "
             .. "green with a bar means this enemy cannot pull yet, gold means the pull can come again. The line on top shows the next possible pull.", "agonyShow"),
+        Check("Show which enemies can be stunned", "A list of the enemies your group has stunned, feared or knocked down, each with the time until they can be stunned again "
+            .. "(they are immune for 7 seconds after it ends or they break free), and on top how many of them can be stunned right now. "
+            .. "It is an estimate: the game shows no addon an enemy's immunity or where enemies stand, so only your own group's crowd control counts. "
+            .. "An enemy who is not on the list may still be immune, by a potion or by another group. Only in Cyrodiil, battlegrounds and duels.", "stunShow"),
         Check("Mark enemies who wear a pull set", "Puts one of the game's target markers over the head of an enemy whose Rush of Agony or Dark Convergence was seen. "
             .. "The game only lets an addon mark the player under your crosshair, so the marker appears the first time you aim at that enemy after the pull. "
             .. "A marker the enemy already has is left alone.", "agonyMark"),
@@ -210,7 +214,8 @@ function DK.BuildSettings()
             .. "- Block warning: a big BLOCK when an enemy pulls or charges\n"
             .. "- Negate warning: IN NEGATE while you stand in one, OUT OF NEGATE when you have left it\n"
             .. "- Pull sets: when each enemy's Rush of Agony (8 s) or Dark Convergence (25 s) can pull again\n"
-            .. "- Markers: a target marker over enemies who wear a pull set\n\n"
+            .. "- Markers: a target marker over enemies who wear a pull set\n"
+            .. "- Stun list: which enemies your group has stunned, and when they can be stunned again\n\n"
             .. "Look and checks\n"
             .. "- Colors: the three colors of everything on screen\n"
             .. "- Move windows (/topg move), Test (/topg test), Check (/topg check), Status (/topg status)" },
