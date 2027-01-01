@@ -6,7 +6,7 @@
 -- In a group the leader shares the impact moment and everyone counts back from it.
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.4.0" }
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.5.0" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
 local floor, max, min, abs = math.floor, math.max, math.min, math.abs
@@ -19,6 +19,7 @@ local TEXT_ROWS = DK.MAX_STEPS + 1
 
 DK.defaults = {
     uptime = true,
+    comboQuiet = true,    -- no buff warnings while my burst combo runs
     burst = true,
     combatOnly = true,
     sound = false,
@@ -37,6 +38,11 @@ DK.defaults = {
     beacon = true,
     crewAccept = true,    -- the burst leader may send me a setup
     crew = {},            -- as leader: @name -> planned setup
+    teamShare = true,     -- the group sees my ultimate and my combo
+    ultShow = true,       -- list of everyone's ultimate
+    barsShow = true,      -- a bar for every combo that is running
+    ultBar = "auto",      -- auto | front | back: the ultimate the group sees
+    barsX = 0, barsY = 300,
 }
 
 ---------------------------------------------------------------------------
@@ -200,7 +206,7 @@ end
 ---------------------------------------------------------------------------
 -- UI
 ---------------------------------------------------------------------------
-local ui = { warn = {}, glow = {}, rows = {} }
+local ui = { warn = {}, glow = {}, rows = {}, windows = {} }
 DK.ui = ui
 
 local function Font(size) return "$(BOLD_FONT)|" .. size .. "|thick-outline" end
@@ -233,8 +239,10 @@ local function NewWindow(suffix, w, h, xKey, yKey)
     bg:SetHidden(true)
     t.moveBg = bg
     AddToHud(t)
+    ui.windows[#ui.windows + 1] = t
     return t
 end
+DK.NewWindow = NewWindow
 
 -- Shown while the windows can be dragged. Not part of the HUD, so it is never hidden by a menu.
 local function BuildMoveBar()
@@ -257,7 +265,7 @@ local function BuildMoveBar()
     text:SetVerticalAlignment(TEXT_ALIGN_CENTER)
     text:SetAnchor(TOP, bar, TOP, 0, 8)
     text:SetColor(1, 0.78, 0.2, 1)
-    text:SetText("Drag the three boxes to where you want them.\nNo mouse pointer? Press your cursor key (default: the . key).")
+    text:SetText("Drag the boxes to where you want them.\nNo mouse pointer? Press your cursor key (default: the . key).")
     local done = WM:CreateControlFromVirtual(DK.name .. "MoveDone", bar, "ZO_DefaultButton")
     done:SetAnchor(BOTTOM, bar, BOTTOM, 0, -10)
     done:SetWidth(220)
@@ -274,6 +282,18 @@ local function NewLabel(parent, size, w, h, align)
     l:SetVerticalAlignment(TEXT_ALIGN_CENTER)
     return l
 end
+DK.NewLabel = NewLabel
+
+-- The name of a window, shown while it can be dragged.
+local function MoveLabel(win, text)
+    local l = NewLabel(win, 15, 300, 20, TEXT_ALIGN_LEFT)
+    l:SetAnchor(BOTTOMLEFT, win, BOTTOMLEFT, 6, -3)
+    l:SetColor(1, 0.6, 0, 1)
+    l:SetText(text)
+    l:SetHidden(true)
+    win.moveLabel = l
+end
+DK.MoveLabel = MoveLabel
 
 local function BuildUI()
     ui.moveBar = BuildMoveBar()
@@ -321,14 +341,9 @@ local function BuildUI()
     ui.popSub = NewLabel(ui.popWin, 30, 1100, 40)
     ui.popSub:SetAnchor(TOP, ui.pop, BOTTOM, 0, 0)
 
-    for win, text in pairs({ [ui.warnWin] = "Buff warnings", [ui.burstWin] = "Timing text", [ui.popWin] = "Group burst popup" }) do
-        local l = NewLabel(win, 15, 300, 20, TEXT_ALIGN_LEFT)
-        l:SetAnchor(BOTTOMLEFT, win, BOTTOMLEFT, 6, -3)
-        l:SetColor(1, 0.6, 0, 1)
-        l:SetText(text)
-        l:SetHidden(true)
-        win.moveLabel = l
-    end
+    MoveLabel(ui.warnWin, "Buff warnings")
+    MoveLabel(ui.burstWin, "Timing text")
+    MoveLabel(ui.popWin, "Group burst popup")
 end
 
 ---------------------------------------------------------------------------
@@ -505,6 +520,7 @@ local function SlotAbilityId(slot, cat)
     end
     return id
 end
+DK.SlotAbilityId = SlotAbilityId
 
 local function OnBuffCast(i, clean, slot, cat, castAt)
     local b, st = setup.buffs[i], state[i]
@@ -553,11 +569,15 @@ local function ComboWaitsFor(name)
     return false
 end
 
+local ComboRunning      -- defined with the combo code below
+
 local function UpdateUptime(now, flashOn)
     local shown = {}
     local testing = DK.testUntil and now < DK.testUntil
     local allowed = DK.sv.uptime and not IsUnitDead("player")
         and (IsUnitInCombat("player") or not DK.sv.combatOnly)
+    -- Nothing may distract from the burst; the warnings are back with the last press.
+    if DK.sv.comboQuiet and ComboRunning(now) then allowed = false end
     for i, b in ipairs(setup.buffs) do
         local st, active = state[i], false
         if b.on and loc[b.name] then
@@ -762,6 +782,17 @@ local function StepTarget(i)
     return max(ideal, combo.lastCast + GCD), ideal
 end
 
+-- For the buff warnings: from the call or the first press until the last skill is pressed.
+function ComboRunning(now)
+    if not combo or combo.idle then return false end
+    local i = CurrentStep()
+    if not i then return false end
+    -- A skill that is a second overdue: the player is busy with something else, so warn again.
+    local due = max(combo.impact - combo.offs[i], (combo.stepAt or -1e9) + GCD)
+    if now > due + 1000 then combo.idle = true end
+    return not combo.idle
+end
+
 -- Start of a combo that is called ahead of time (by key or by the group leader).
 function DK.StartCalled(impact, follow)
     local plan = DK.Plan()
@@ -786,6 +817,23 @@ function DK.StopCombo()
 end
 
 function DK.GetCombo() return combo end
+
+-- When my burst will really land, as far as that can be told now: every press that is still
+-- to come before the hit target takes one global cooldown. nil before my first press.
+function DK.Landing()
+    local c = combo
+    if not c or c.numCasts == 0 then return nil end
+    local target = c.target
+    local hit = c.offs[target]
+    if c.casts[target] then return c.casts[target] + hit end
+    if c.done[target] then return nil end          -- left out: nothing of mine lands with the group
+    local presses = 0
+    for _, i in ipairs(c.order) do
+        if i == target then break end
+        if not c.done[i] then presses = presses + max(1, setup.steps[i].count or 1) - (c.reps[i] or 0) end
+    end
+    return max(c.impact, c.lastCast + GCD * (presses + 1) + hit)
+end
 
 local function StepCast(i, castAt)
     local step = setup.steps[i]
@@ -991,7 +1039,7 @@ function DK.SetMoving(on)
     if on and IsUnitInCombat("player") then Msg("Not while you are in combat.") return end
     DK.moving, DK.wantCursor = on, on
     ui.moveBar:SetHidden(not on)
-    for _, w in ipairs({ ui.warnWin, ui.burstWin, ui.popWin }) do
+    for _, w in ipairs(ui.windows) do
         w:SetMouseEnabled(on)
         w:SetMovable(on)
         w.moveBg:SetHidden(not on)
@@ -1044,6 +1092,7 @@ function DK.Test()
         combo.called, combo.practice = true, true
     end
     DK.Popup("PREPARE BURST", "Test", Now() + 1500)
+    DK.TeamPreview(plan and combo.impact)
     if plan or next(loc) then Msg("Test: buff warnings for 4 s and a practice burst. Press each skill when its key flashes green.")
     else Msg("|cFF9900Nothing to test yet:|r none of the skills in your setup are on your bars. Type /topg to pick them.") end
 end
@@ -1244,6 +1293,7 @@ local function OnLoaded(_, addon)
     end
     DK.Reload()
     BuildUI()
+    DK.BuildTeam()
     DK.InitGroup()
     if DK.BuildSettings then DK.BuildSettings() end
 

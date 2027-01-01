@@ -7,6 +7,8 @@ An Elder Scrolls Online addon for PvP groups: keep your buffs up, and make all b
 - **Leader beacon:** a red arrow above the burst leader, visible through walls.
 - **Group burst:** the leader calls it, and everyone's own skills are timed to land together.
 - **Crew plans:** the leader plans every member's setup in the settings and shares it with one button.
+- **Group ultimates:** a small list with everyone's ultimate and how full it is.
+- **Combo bars:** a bar for every burst combo that is running. Bars of the same length land together, and a late member is marked with the difference.
 
 Works with any class and any skills. The default setup is a Dragonknight combo.
 
@@ -37,9 +39,9 @@ Works with any class and any skills. The default setup is a Dragonknight combo.
 
 ## Status
 
-Buff warnings and burst timing have run in the live game. Group sync, crew plans and the settings menu are tested in simulation only. The leader hand-over of 2.4.0 needs 2.4.0 on every member; older versions still receive burst calls. Bug reports are welcome.
+Buff warnings and burst timing have run in the live game. Group sync, crew plans, the group lists and the settings menu are tested in simulation only. The leader hand-over needs 2.4.0 on every member and the group lists need 2.5.0; older versions still receive burst calls. Bug reports are welcome.
 
-The LibGroupBroadcast protocol IDs 497 and 498 are not reserved yet, so another addon could in theory use the same ones.
+The LibGroupBroadcast protocol IDs 497, 498 and 499 are not reserved yet, so another addon could in theory use the same ones.
 
 ## Disclaimer
 

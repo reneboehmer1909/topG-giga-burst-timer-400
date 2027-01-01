@@ -190,6 +190,7 @@ function DK.BuildSettings()
         { type = "description", text = "Shortly before a buff runs out, its icon pops up in the middle of the screen and its key flashes on your bar." },
         Check("Buff warnings on", nil, "uptime"),
         Check("Only in combat", nil, "combatOnly"),
+        Check("Hide during my burst combo", "No buff warnings from the start of your combo until its last skill is pressed. After that they are back at once.", "comboQuiet"),
         Check("Play a sound", "A short sound when a warning pops up.", "sound"),
         Slider("Warning icon size", nil, "iconSize", 60, 260, 10),
     }
@@ -267,6 +268,19 @@ function DK.BuildSettings()
           disabled = function() return not DK.Setup().crewChar end, func = function() DK.LeaveCrewPlan() end },
         { type = "button", name = "Test as member", tooltip = "Closes the menu and shows what you see when the leader starts a burst.", width = "half",
           func = DK.FromMenu(function() DK.GroupTest() end) },
+    }
+
+    local teamMenu = {
+        { type = "description", text = "Two small lists for the whole group: everyone's ultimate, and a bar for every burst combo that is running. "
+            .. "They show the members who have this addon in version 2.5.0 or newer. Drag them with \"Move windows\"." },
+        Check("Show everyone's ultimate", "Each member's ultimate and how full it is. Green means ready.", "ultShow"),
+        Check("Show a bar for every combo", "A bar appears when a member starts their burst combo and runs out at the moment their damage lands. "
+            .. "The white line is the group's moment. Green lands with the group; gold with +0.4 lands 0.4 s after it, so that player can still adjust.", "barsShow"),
+        Check("Share my ultimate and my combo", "Without this the others do not see you in their lists.", "teamShare"),
+        { type = "dropdown", name = "My ultimate in the list", choices = { "Automatic", "Front bar", "Back bar" },
+          tooltip = "Automatic: the ultimate of your setup, otherwise the one on your front bar.",
+          choicesValues = { "auto", "front", "back" }, default = def.ultBar,
+          getFunc = function() return sv.ultBar end, setFunc = function(v) sv.ultBar = v end },
     }
 
     ---------------------------------------------------------------------
@@ -493,13 +507,14 @@ function DK.BuildSettings()
         version = DK.version, registerForRefresh = true, website = "https://github.com/reneboehmer1909/topG-giga-burst-timer-400" })
     LAM:RegisterOptionControls("DKPerfectPanel", PaintMenu({
         { type = "description", text = DK.Summary },
-        { type = "button", name = "Test", tooltip = "Closes the menu and shows every buff warning plus a practice burst.", width = "half", func = DK.FromMenu(DK.Test) },
-        { type = "button", name = "Move windows", tooltip = "Closes the menu so you can drag the warning icons, the timing text and the popup to where you want them.",
+        { type = "button", name = "Test", tooltip = "Closes the menu and shows every buff warning, a practice burst and the group lists.", width = "half", func = DK.FromMenu(DK.Test) },
+        { type = "button", name = "Move windows", tooltip = "Closes the menu so you can drag the warning icons, the timing text, the popup and the group lists to where you want them.",
           width = "half", func = DK.FromMenu(function() DK.SetMoving(true) end) },
         { type = "submenu", name = "Setups", controls = setupMenu },
         { type = "submenu", name = "Buff warnings", controls = buffMenu },
         { type = "submenu", name = "Burst combo", controls = burstMenu },
         { type = "submenu", name = "Group burst", controls = groupMenu },
+        { type = "submenu", name = "Group overview", controls = teamMenu },
         { type = "submenu", name = "Crew plan (leader)", controls = crewMenu },
     }))
     local function Ours(panel) return panel and panel.GetName and panel:GetName() == "DKPerfectPanel" end

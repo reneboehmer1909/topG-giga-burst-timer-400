@@ -160,7 +160,8 @@ local function UpdateOutbox(now)
     local slot = outbox.burst and "burst" or outbox.claim and "claim"
     local cooldown = GetGroupAddOnDataBroadcastCooldownRemainingMS()
     local m = slot and outbox[slot]
-    if lastCooldown and cooldown > lastCooldown + 50 then
+    DK.sentNow = lastCooldown ~= nil and cooldown > lastCooldown + 50      -- a broadcast just went out
+    if DK.sentNow then
         -- If a part of a crew plan was waiting too, it may have been that one: then send once more.
         local crew = DK.CrewPartSent()
         if m and m.queued then
@@ -239,6 +240,7 @@ end
 ---------------------------------------------------------------------------
 local function Follow(impact, from)
     local first = DK.StartCalled(impact, true)
+    DK.TeamCall(from, impact)
     local now = Now()
     local ends = max(now + 1200, (first or impact) - DK.sv.leadMs)
     DK.Popup("PREPARE BURST", from, ends)
@@ -275,6 +277,7 @@ function DK.OnGroupData(tag, data)
     if data.kind == CANCEL then
         if same then
             heard = nil
+            DK.TeamCall(GetUnitDisplayName(tag), nil)
             local combo = DK.GetCombo()
             if combo and combo.follow then
                 DK.StopCombo()
@@ -296,6 +299,7 @@ function DK.OnGroupData(tag, data)
         end
         local combo = DK.GetCombo()
         if combo and combo.follow then DK.MoveImpact(heard.impact) end
+        DK.TeamCall(GetUnitDisplayName(tag), heard.impact)
     end
 end
 
@@ -373,7 +377,7 @@ end
 function DK.GroupStatus()
     local text
     if protocol and not CanSend() then text = "Group sync: |cFF9900off|r - turn on \"Allow Sending\" for this addon in the LibGroupBroadcast settings"
-    elseif protocol then text = "Group sync: |c33FF33ready|r" .. (protocolError and " (crew plans: |cFF9900error|r " .. protocolError .. ")" or "")
+    elseif protocol then text = "Group sync: |c33FF33ready|r" .. (protocolError and " (|cFF9900error|r " .. protocolError .. ")" or "")
     elseif protocolError then text = "Group sync: |cFF9900error|r " .. protocolError
     else text = "Group sync: |cFF9900off|r - install and enable the addons LibGroupBroadcast and LibDebugLogger" end
     local tag = DK.LeaderTag()
@@ -384,7 +388,9 @@ end
 
 function DK.UpdateGroup(now)
     if protocol then UpdateOutbox(now) end
-    DK.UpdateCrew(now, outbox.burst ~= nil or outbox.claim ~= nil)
+    local busy = outbox.burst ~= nil or outbox.claim ~= nil
+    DK.UpdateCrew(now, busy)
+    DK.UpdateTeam(now, busy)
     UpdateBeacon(now)
 end
 
@@ -395,7 +401,7 @@ function DK.InitGroup()
         local ok, result, handler = pcall(function()
             local handler = LGB:RegisterHandler(DK.name)
             handler:SetDisplayName(DK.addon)
-            handler:SetDescription("Shares the moment the group burst should land.")
+            handler:SetDescription("Shares the moment the group burst should land, and everyone's ultimate.")
             local p = handler:DeclareProtocol(PROTOCOL_ID, PROTOCOL_NAME)
             p:AddField(LGB.CreateNumericField("kind", { minValue = 0, maxValue = 3 }))
             p:AddField(LGB.CreateNumericField("id", { minValue = 0, maxValue = 7 }))
@@ -408,6 +414,8 @@ function DK.InitGroup()
         if ok then
             local crewOk, crewError = pcall(DK.InitCrew, LGB, handler)
             if not crewOk then protocolError = tostring(crewError) end
+            local teamOk, teamError = pcall(DK.InitTeam, LGB, handler)
+            if not teamOk then protocolError = tostring(teamError) end
         end
     end
 
