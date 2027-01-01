@@ -135,6 +135,31 @@ function DK.BuildSettings()
         Slider("+/- text disappears after (ms)", "The small text at the screen edge that shows how early (-) or late (+) each press was.", "textMs", 500, 6000, 250),
     } }
 
+    -- As burst leader: the big text my group gets when I call burst 1 or 2, and its color.
+    local function CallText(n)
+        return { type = "editbox", name = "Burst " .. n .. ": text for the group", isMultiline = false, maxChars = 24,
+                 tooltip = "The big text everyone in your group sees when you call burst " .. n .. ". Up to 24 letters, digits and signs. "
+                     .. "Empty: " .. (n == 2 and DK.CALL2 or DK.CALL) .. ". Try it with /topg test" .. (n == 2 and " (burst 1) or /topg grouptest 2." or "."),
+                 default = "", getFunc = function() return sv["callText" .. n] or "" end,
+                 setFunc = function(v) sv["callText" .. n] = DK.CleanCallText(v) end }
+    end
+    local function CallColor(n)
+        local base = DK.BaseColor("good")
+        return { type = "colorpicker", name = "Burst " .. n .. ": color of the text", default = base,
+                 tooltip = "The color the text for burst " .. n .. " flashes in, for everyone in your group. Right-click for the standard color.",
+                 getFunc = function()
+                     local c = sv["callColor" .. n]
+                     if c then return c[1], c[2], c[3] end
+                     return DK.GetColor("good")
+                 end,
+                 setFunc = function(r, g, b)
+                     if not (r and g and b) then return end
+                     -- The standard color is not stored, so that it follows the colors of this menu.
+                     if math.abs(r - base.r) < 0.01 and math.abs(g - base.g) < 0.01 and math.abs(b - base.b) < 0.01 then sv["callColor" .. n] = nil
+                     else sv["callColor" .. n] = { r, g, b } end
+                 end }
+    end
+
     local groupMenu = {
         { type = "description", text = "The burst leader calls, everyone gets a big ATTENTION - GROUP BURST and their own keys flash at the right moments, so that the whole group's damage lands "
             .. "on the leader's hit. Everyone needs this addon and LibGroupBroadcast." },
@@ -158,6 +183,11 @@ function DK.BuildSettings()
             .. " (or type /topg call). Your own skills never call the group, so you can use them freely." },
         Slider("Call key: time to get ready (ms)", "When you press the call key, everyone gets this long to get ready. Then the longest combo of your group starts "
             .. "(of the plans you loaded or made in the combo planner), players with a shorter combo start later, and all hits land together.", "leadIn", 1500, 6000, 250),
+        { type = "description", text = "Two bursts: every setup has a second burst line-up, for example a short and a long burst. "
+            .. "In the combo planner the buttons \"Burst 1\" and \"Burst 2\" switch between them; burst 2 can start as a copy of burst 1 and then gets its own skills, order and times, "
+            .. "for you and for every crew member. Burst 2 has its own call key under Controls > Keybindings (or type /topg call 2). "
+            .. "Whoever has no second line-up runs burst 1 when burst 2 is called. Below you choose the big text and its color that your group gets for each of them." },
+        CallText(1), CallColor(1), CallText(2), CallColor(2),
         Check("The leader may set up my addon", "Crew plan: the burst leader can see the skills on your bars and send you a ready-made setup. Your own setups are kept.", "crewAccept"),
         { type = "button", name = "Back to my setup", tooltip = "Stops using the leader's crew plan and returns to the setup you had before.", width = "half",
           disabled = function() return not DK.Setup().crewChar end, func = function() DK.LeaveCrewPlan() end },
@@ -211,13 +241,45 @@ function DK.BuildSettings()
 
     -- One switch for each skill on my bars that has an area. The bars change, so the rows are filled
     -- in when the menu is shown: row 1 is the first such skill, and so on.
+    -- The beam where the burst leader looks
+    local aimMenu = {
+        { type = "description", text = "As burst leader: a tall beam stands on the ground where you look, and everyone in your group sees it there. "
+            .. "It shows where the burst goes. Below you set when it shows during a burst you call, and what it looks like for everyone. "
+            .. "It can also appear by itself when your Dark Convergence set triggers. With the key \"Aim beam\" under Controls > Keybindings (or /topg aim) you switch it on and off at any time: "
+            .. "a tap switches it, and if you hold the key the beam follows your view and is put down where you look when you let go. "
+            .. "The place is where your crosshair meets the ground, taking the ground to be as high as your feet: exact on flat ground, an estimate on a slope. "
+            .. "\"Test\" shows the beam for a moment, only for you." },
+        Check("Beam where I look when I call a burst", "Every burst you call with a call key puts the beam where you look, for the whole group.", "aimOn"),
+        Slider("Appears before the hit (s), 0 = with the call", "0: the beam is there from the call on. Otherwise it only appears this many seconds before the burst lands.", "aimBefore", 0, 10, 0.5),
+        Slider("Stays after the hit (s)", "How long the beam stays after the burst has landed.", "aimAfter", 0, 10, 0.5),
+        Check("The beam follows where I look", "On: while the beam is shown it moves with your crosshair, and your group sees it move. "
+            .. "Off: it stays where you looked when it appeared.", "aimFollow"),
+        Check("Also when my Dark Convergence triggers", "If you wear the set Dark Convergence: every time it triggers, the beam appears where you look in that moment "
+            .. "and stays there, so your group sees where the pull happens. The addon cannot know the exact place of the pull, only where you look.", "aimDC"),
+        Slider("Stays after Dark Convergence (s)", "How long the beam stays when your Dark Convergence has triggered.", "aimDCSecs", 1, 10, 0.5),
+        Slider("Width (m)", "How wide the beam is, for everyone.", "aimWidth", 0.5, 5, 0.25),
+        Slider("Height (m)", "How tall the beam is, for everyone.", "aimHeight", 10, 100, 5),
+        Slider("Farthest distance (m)", "The beam never stands farther from you than this, also when you look at the horizon.", "aimRange", 5, 60, 1),
+        { type = "colorpicker", name = "Color of the beam", tooltip = "The color of the beam, for everyone. Standard: red.", default = { r = 1, g = 0.1, b = 0.1, a = 1 },
+          getFunc = function() return sv.aimColor[1], sv.aimColor[2], sv.aimColor[3] end,
+          setFunc = function(r, g, b) if r and g and b then sv.aimColor = { r, g, b } end end },
+        Check("Show me the leader's aim beam", "The beam your burst leader puts where they look. Switch it off if you do not want to see it.", "aimSee"),
+    }
+
     local areaMenu = {
         { type = "description", text = "A green frame on the ground around the area of your own skills. Below are the skills on your two bars that have an area (the list follows your bars; a skill you switched on stays in it when you take it off the bars): "
-            .. "switch on the ones you want a frame for. It appears when you use the skill and stays for as long as the skill lasts, or for the seconds you set here. "
+            .. "switch on the ones you want a frame for. It appears when you use the skill and stays for as long as the skill lasts, or for a fixed time you set here. "
             .. "A rectangle is drawn in front of you and a circle around you, exactly as large as the game says. "
             .. "For a skill you aim with the crosshair the game does not tell where it was put: its circle is drawn where your crosshair meets the ground, "
             .. "which is only exact on flat ground. \"Test\" shows a sample rectangle and a circle around you." },
-        Slider("Show a frame for (seconds)", "How long a frame stays on the ground. 0 means: for as long as the skill lasts.", "areaSecs", 0, 60, 1),
+        Check("Frame stays as long as the skill lasts", "The frame goes when the skill ends. The addon reads that from your own running effect of the skill, "
+            .. "so it also fits when the effect lasts longer than the skill's text says or ends early; without such an effect it takes the time from the skill's text. "
+            .. "A skill without a duration gets its frame for 2 seconds. Using a skill again moves its frame. Switch this off to set a fixed time instead.", "areaSkillTime"),
+        (function()
+            local s = Slider("Fixed time (seconds)", "How long a frame stays when it does not go by the skill's time.", "areaFixed", 1, 60, 1)
+            s.disabled = function() return sv.areaSkillTime end
+            return s
+        end)(),
         Check("Frame for every skill with an area", "Every skill with an area that you use gets a frame, also one you put on your bars later. "
             .. "The single switches below are then not needed. Only your own skills can get a frame: the game does not tell an addon where the areas of other players are.", "areaAll"),
     }
@@ -239,8 +301,10 @@ function DK.BuildSettings()
             .. "- Area frames: a green frame on the ground around the area of the skills you choose" },
         { type = "description", text = "Your group\n"
             .. "- Group burst: the leader calls it, and everyone's damage lands in the same moment\n"
+            .. "- Two bursts: a second line-up with its own call key, and the leader chooses text and color of each call\n"
             .. "- Leader beam: a tall beam and an arrow over the burst leader\n"
             .. "- Stack ring: a ring around the burst leader that shows how close everyone has to stay\n"
+            .. "- Aim beam: a tall beam where the burst leader looks, to show where the burst goes\n"
             .. "- Crew plans: the leader plans bars and timings for every member (/topg bars sets up yours)\n"
             .. "- Group frames: a slim row for each member with name, health, stamina and magicka\n"
             .. "- Ultimates: everyone's ultimate and how full it is\n"
@@ -356,6 +420,7 @@ function DK.BuildSettings()
         { type = "submenu", name = "Group burst", controls = groupMenu },
         { type = "submenu", name = "Group overview", controls = teamMenu },
         { type = "submenu", name = "Enemy warnings", controls = enemyMenu },
+        { type = "submenu", name = "Aim beam", controls = aimMenu },
         { type = "submenu", name = "Area frames", controls = areaMenu },
         { type = "submenu", name = "Colors", controls = colorMenu },
         { type = "description", text = DK.UpdateText },

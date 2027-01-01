@@ -4,6 +4,13 @@
             <Action name="DKP_CALL_BURST">
                 <Down>DKPerfect.CallBurst()</Down>
             </Action>
+            <Action name="DKP_CALL_BURST2">
+                <Down>DKPerfect.CallBurst(2)</Down>
+            </Action>
+            <Action name="DKP_AIM_BEAM">
+                <Down>DKPerfect.AimKey(true)</Down>
+                <Up>DKPerfect.AimKey(false)</Up>
+            </Action>
             <Action name="DKP_CREW_PLANNER">
                 <Down>DKPerfect.ShowPlanner()</Down>
             </Action>

@@ -6,10 +6,12 @@ An Elder Scrolls Online addon for PvP groups: keep your buffs up, and make all b
 - **Buff warnings:** a big icon with the key to press before a buff runs out.
 - **Burst timing:** your skill buttons flash yellow (get ready) and green (press now).
 - **Combo planner:** one window for skills and timings. It shows your two skill bars as they are in the game, with a skill tree and a search box to pick from; a click puts a skill on your real bar. For each skill you choose whether it is part of the burst combo, gets a buff warning, or both. The press order is a row you can drag; until you do, the addon picks the best order. Every character gets its own setup.
-- **Area frames:** a green frame on the ground around the area of the skills you choose. A rectangle is drawn in front of you and a circle around you, exactly as large as the game says; for a skill you aim with the crosshair the circle is an estimate of where it lands. You set how long a frame stays, and one switch gives every area skill a frame. Only your own skills can get one: the game does not tell an addon where the areas of other players are.
+- **Area frames:** a green frame on the ground around the area of the skills you choose. A rectangle is drawn in front of you and a circle around you, exactly as large as the game says; for a skill you aim with the crosshair the circle is an estimate of where it lands. A frame stays as long as the skill lasts (the addon follows your own running effect of it) or for a fixed time, and one switch gives every area skill a frame. Only your own skills can get one: the game does not tell an addon where the areas of other players are.
 
 **Your group**
 - **Group burst:** the leader calls it with the call key, everyone sees ATTENTION - GROUP BURST, and everyone's own skills are timed to land together. The call waits for the longest combo in the group and always runs to its end, also when the leader presses nothing.
+- **Two bursts:** every setup has a second burst line-up, for example a short and a long burst. In the planner the buttons "Burst 1" and "Burst 2" switch between them; burst 2 can start as a copy of burst 1 and then gets its own skills, order and times, for the leader and for every crew member. Burst 2 has its own call key. Whoever has no second line-up runs burst 1. The leader chooses the big text and its color that the group gets for each of the two.
+- **Aim beam:** a tall beam stands on the ground where the burst leader looks, and the whole group sees it there: it shows where the burst goes. The leader sets when it shows during a called burst, whether it follows their view, its width, height and color. It can also appear when the leader's Dark Convergence set triggers, and a key switches it at any time (tap: on or off; hold: aim, let go: put it down). The place is exact on flat ground and an estimate on a slope.
 - **Stack ring:** the burst leader switches on a ring on the ground around themselves that the whole group sees: it shows how close everyone has to stay. For each player it is green inside and gold outside; the leader sets the radius.
 - **Leader beam:** a tall beam on the burst leader's position, built like the one of RdK Group Tool, and a small arrow above their head that shows through walls.
 - **Crew plans:** in the planner the leader plans every member's bars and timings, also ahead of time for players who are not in the group, and shares them with one button. A member types `/topg bars` to set up the planned bars: owned skills are slotted at once, and for the rest the game's free respec opens.
@@ -71,6 +73,8 @@ In the game, `/topg update` opens the download page, and the chat tells you when
 | `/topg lead` | Become the burst leader |
 | `/topg crown` | Give the lead back to the group leader |
 | `/topg call` | Call a group burst (same as the call key) |
+| `/topg call 2` | Call burst 2, the second line-up (same as the second call key) |
+| `/topg aim` | Burst leader: the aim beam where you look on or off |
 | `/topg grouptest` | See a group burst on your own |
 | `/topg crew load` / `share` | Leader: load skills / send the plans |
 | `/topg crew add @name` | Leader: start a plan for a player who is not in the group |
@@ -86,11 +90,11 @@ In the game, `/topg update` opens the download page, and the chat tells you when
 
 Buff warnings and burst timing have run in the live game. The combo planner and the group features are tested in simulation, with three simulated clients and the real LibGroupBroadcast, and every game function is checked against the official API list. Bug reports are welcome.
 
-Everything added since 2.7.0 (planned bars, the skill tree and search for your own character, the potion list, crowd control, the enemy warnings, markers, colors) and since (group frames, area frames, stack ring, kill target, synergy cooldowns) is tested in simulation; of these only the potion cooldown and the area frames have been seen working in the live game so far. The block warning and the Negate warning find their triggers the way the addon Block Pooky does, the synergy cooldowns the way the addon Cooldowns does.
+Everything added since 2.7.0 (planned bars, the skill tree and search for your own character, the potion list, crowd control, the enemy warnings, markers, colors) and since (group frames, area frames, stack ring, kill target, synergy cooldowns, two bursts, aim beam) is tested in simulation; of these only the potion cooldown and the area frames have been seen working in the live game so far. The block warning and the Negate warning find their triggers the way the addon Block Pooky does, the synergy cooldowns the way the addon Cooldowns does, and the aim beam finds the place under the crosshair the way the addon RallyPointer does.
 
-Versions can be mixed in one group: burst calls work with 2.2.0 and newer. The leader hand-over needs 2.4.0, the group lists 2.5.0, group builds and bar positions in crew plans 2.6.0, planned bars 2.7.0, crowd control and the Rush of Agony warning from the group 2.10.0, the Dark Convergence warning from the group 2.11.0, a brewed immovability potion and the stun list 2.12.0, the potion cooldown 2.13.0, the notice about a newer version 2.14.0, stamina and magicka in the group frames 2.15.0, the kill target and the stack ring 2.19.0, the synergy cooldowns 2.20.0. The potion list reads the group directly and needs nothing from the members.
+Versions can be mixed in one group: burst calls work with 2.2.0 and newer. The leader hand-over needs 2.4.0, the group lists 2.5.0, group builds and bar positions in crew plans 2.6.0, planned bars 2.7.0, crowd control and the Rush of Agony warning from the group 2.10.0, the Dark Convergence warning from the group 2.11.0, a brewed immovability potion and the stun list 2.12.0, the potion cooldown 2.13.0, the notice about a newer version 2.14.0, stamina and magicka in the group frames 2.15.0, the kill target and the stack ring 2.19.0, the synergy cooldowns 2.20.0, the second burst, the leader's call text and the aim beam 2.23.0. On a call for burst 2 an older version runs the one burst it has, and it still lands together. The potion list reads the group directly and needs nothing from the members.
 
-The LibGroupBroadcast protocol IDs 497 to 510 are not reserved yet, so another addon could in theory use the same ones.
+The LibGroupBroadcast protocol IDs 496 to 511 are not reserved yet, so another addon could in theory use the same ones.
 
 ## Disclaimer
 

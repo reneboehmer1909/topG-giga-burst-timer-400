@@ -7,7 +7,7 @@
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
 -- build is the AddOnVersion of the manifest: the number the group compares to tell who has a newer version.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.20.0", build = 2200,
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.23.0", build = 2230,
     url = "https://github.com/reneboehmer1909/topG-giga-burst-timer-400/releases/latest" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
@@ -91,6 +91,7 @@ local BARS = { HOTBAR_CATEGORY_PRIMARY, HOTBAR_CATEGORY_BACKUP }
 DK.MAX_BUFFS, DK.MAX_STEPS = 8, 8
 local TEXT_ROWS = DK.MAX_STEPS + 1
 DK.CALL = "ATTENTION - GROUP BURST"     -- the big text when a group burst is called
+DK.CALL2 = "ATTENTION - GROUP BURST 2"  -- and when the second burst is called
 
 DK.defaults = {
     uptime = true,
@@ -134,12 +135,26 @@ DK.defaults = {
     killMark = true,      -- an enemy Sorcerer who streaks through us becomes the kill target
     stunShow = true,      -- which enemies my group has stunned, and when they can be stunned again
     area = {},            -- skill name -> true: its area gets a green frame on the ground
-    areaSecs = 0,         -- seconds a frame is shown; 0 = as long as the skill lasts
+    areaSkillTime = true, -- a frame stays as long as the skill lasts
+    areaFixed = 3,        -- otherwise: seconds a frame is shown
     areaAll = false,      -- a frame for every skill with an area, without its own switch
     stackOn = false,      -- as burst leader: a ring around me for the whole group
     stackRadius = 8,      -- its radius in metres
     stackSee = true,      -- show me the burst leader's stack ring
     synShow = true,       -- the synergies that are on cooldown, for me and the group
+    aimOn = true,         -- as burst leader: a beam where I look when I call a burst, for the whole group
+    aimBefore = 0,        -- it appears this many seconds before the hit; 0 = with the call
+    aimAfter = 2,         -- and stays this many seconds after the hit
+    aimFollow = true,     -- it follows where I look while it is shown
+    aimWidth = 1.5,       -- metres
+    aimHeight = 40,       -- metres
+    aimRange = 28,        -- the farthest it stands from me, metres
+    aimColor = { 1, 0.1, 0.1 },
+    aimSee = true,        -- show me the burst leader's aim beam
+    aimDC = true,         -- as burst leader: the beam also when my Dark Convergence set triggers
+    aimDCSecs = 4,        -- for this many seconds
+    callText1 = "",       -- as burst leader: the big text my group gets for burst 1 and 2 ("" = the standard text)
+    callText2 = "",       -- the colors are callColor1 and callColor2, { r, g, b }, nil = the standard color
     ultBar = "auto",      -- auto | front | back: the ultimate the group sees
     barsX = 0, barsY = 300,
 }
@@ -161,6 +176,42 @@ function DK.NewSetup(name)
     for i = 1, DK.MAX_BUFFS do s.buffs[i] = DK.NewBuff() end
     for i = 1, DK.MAX_STEPS do s.steps[i] = DK.NewStep() end
     return s
+end
+
+-- A setup has two burst line-ups. They share the bars, the buff warnings and the measured hit times.
+-- steps, target and manual are the live line-up, and set.line says which one that is (nil = 1); the
+-- other one waits in set.alt. My own setup is switched with DK.UseLine, because everything here reads
+-- setup.steps. Crew plans always keep line-up 1 live and are read and changed through DK.LineOf.
+function DK.NewLine()
+    local l = { steps = {}, target = 1 }
+    for i = 1, DK.MAX_STEPS do l.steps[i] = DK.NewStep() end
+    return l
+end
+
+-- Makes line-up n the live one. True if that changed anything.
+function DK.UseLine(set, n)
+    if (set.line or 1) == n then return false end
+    local alt = set.alt or DK.NewLine()
+    set.alt = { steps = set.steps, target = set.target, manual = set.manual }
+    set.steps, set.target, set.manual = alt.steps, alt.target, alt.manual
+    set.line = n
+    return true
+end
+
+-- Line-up n of a setup whose line-up 1 is live: something that reads and writes like the setup itself.
+-- nil if there is no second line-up, unless create.
+function DK.LineOf(set, n, create)
+    if n ~= 2 then return set end
+    if not set.alt then
+        if not create then return nil end
+        set.alt = DK.NewLine()
+    end
+    local alt = set.alt
+    local function Own(k) return k == "steps" or k == "target" or k == "manual" end
+    return setmetatable({}, {
+        __index = function(_, k) if Own(k) then return alt[k] end return set[k] end,
+        __newindex = function(_, k, v) if Own(k) then alt[k] = v else set[k] = v end end,
+    })
 end
 
 -- The Dragonknight setup, taking over everything that was changed in version 1.
@@ -725,6 +776,32 @@ local function UpdateUptime(now, flashOn)
 end
 
 ---------------------------------------------------------------------------
+-- The two line-ups of my setup
+---------------------------------------------------------------------------
+local function SetLine(n)
+    if DK.UseLine(setup, n) then
+        probes = {}
+        DK.Rescan()
+    end
+end
+DK.SetLine = SetLine
+
+-- Which of my two line-ups is live: the one of the running combo, else the tab that is open in the
+-- combo planner, else the first. So burst 2 only ever runs when it is called.
+function DK.SyncLine()
+    SetLine(combo and combo.line or DK.PlannerLine and DK.PlannerLine() or 1)
+end
+
+-- The press times of my first line-up, also while the second one is live (for the planner's time line).
+function DK.FirstLinePlan()
+    if (setup.line or 1) == 1 then return DK.Plan() end
+    SetLine(1)
+    local plan = DK.Plan()
+    SetLine(2)
+    return plan
+end
+
+---------------------------------------------------------------------------
 -- Burst plan
 ---------------------------------------------------------------------------
 -- Returns { impact, press = {step -> ms after the first skill}, order = {steps by time},
@@ -875,7 +952,7 @@ local function NewCombo(impact, plan, follow)
     combo = {
         impact = impact, offs = offs, order = plan.order, first = plan.first, target = plan.target,
         follow = follow, done = {}, reps = {}, casts = {}, hits = {}, numCasts = 0,
-        lastCast = -1e9, text = {}, textOrder = {},
+        lastCast = -1e9, text = {}, textOrder = {}, line = setup.line or 1,
     }
     return combo
 end
@@ -904,9 +981,15 @@ function ComboRunning(now)
     return not combo.idle
 end
 
--- Start of a combo that is called ahead of time (by key or by the group leader).
-function DK.StartCalled(impact, follow)
+-- Start of a combo that is called ahead of time (by key or by the group leader). line: burst 1 or 2.
+function DK.StartCalled(impact, follow, line)
+    SetLine(line == 2 and 2 or 1)
     local plan = DK.Plan()
+    -- I have no second line-up: then the burst I have.
+    if not plan and line == 2 then
+        SetLine(1)
+        plan = DK.Plan()
+    end
     if not plan then combo = nil return nil end
     NewCombo(impact, plan, follow)
     local now = Now()
@@ -1106,6 +1189,7 @@ end
 ---------------------------------------------------------------------------
 local function OnUpdate()
     local now = Now()
+    DK.SyncLine()
     DK.UpdateGroup(now)
     if DK.moving then
         -- Dragging needs the mouse pointer: ask for it once, as soon as no menu is open any more.
@@ -1199,12 +1283,14 @@ function DK.Test()
         NewCombo(Now() + 1500 + plan.impact, plan, false)
         combo.called, combo.practice = true, true
     end
-    DK.Popup(DK.CALL, "Test", Now() + 1500)
+    local text, color = DK.CallStyle(1)
+    DK.Popup(text, "Test", Now() + 1500, color)
     DK.TeamPreview(plan and combo.impact)
     DK.AgonyPreview()
     DK.StunPreview()
     DK.FramesPreview()
     DK.AreaPreview()
+    DK.AimPreview()
     DK.SynergyPreview()
     if plan or next(loc) then Msg("Test: buff warnings for 4 s and a practice burst. Press each skill when its key flashes green.")
     else Msg("|cFF9900Nothing to test yet:|r none of the skills in your setup are on your bars. Type /topg plan to choose them.") end
@@ -1326,10 +1412,10 @@ local function Slash(arg)
     elseif cmd == "move" then DK.SetMoving(not DK.moving)
     elseif cmd == "reset" then DK.ResetLearned()
     elseif cmd == "status" then DK.Status()
-    elseif cmd == "call" then DK.CallBurst()
+    elseif cmd == "call" then DK.CallBurst(rest == "2" and 2 or 1)
     elseif cmd == "lead" then DK.ClaimLead()
     elseif cmd == "leader" or cmd == "crown" then DK.SetLeader(cmd == "crown" and "crown" or rest)
-    elseif cmd == "grouptest" then DK.GroupTest()
+    elseif cmd == "grouptest" then DK.GroupTest(rest == "2" and 2 or 1)
     elseif cmd == "builds" then DK.ShowBuilds()
     elseif cmd == "plan" then DK.ShowPlanner()
     elseif cmd == "bars" then DK.SetUpBars()
@@ -1338,13 +1424,14 @@ local function Slash(arg)
     elseif cmd == "update" then DK.OpenUpdate()
     elseif cmd == "solo" then DK.ToggleSolo()
     elseif cmd == "stack" then DK.ToggleStack()
+    elseif cmd == "aim" then DK.ToggleAim()
     elseif cmd == "crew" and rest == "load" then DK.LoadCrew()
     elseif cmd == "crew" and rest == "share" then DK.ShareCrew()
     elseif cmd == "crew" and rest == "off" then DK.LeaveCrewPlan()
     elseif cmd == "crew" and rest:match("^add%s") then DK.AddCrew(rest:sub(5))
     else
-        Msg("/topg opens the settings, /topg plan the combo planner (skills and timings). Also: /topg status, test, move, check (lists in the chat why a warning or a bar did not come), dump (saves every effect on you and your group for a bug report), update (opens the download page), solo (the lists also while you are alone), stack (leader: the stack ring on or off), reset (forget measured hit times)")
-        Msg("Group: /topg lead (I am the burst leader), /topg crown (give the lead back), /topg call, /topg grouptest, /topg builds")
+        Msg("/topg opens the settings, /topg plan the combo planner (skills and timings). Also: /topg status, test, move, check (lists in the chat why a warning or a bar did not come), dump (saves every effect on you and your group for a bug report), update (opens the download page), solo (the lists also while you are alone), stack (leader: the stack ring on or off), aim (leader: the aim beam where you look on or off), reset (forget measured hit times)")
+        Msg("Group: /topg lead (I am the burst leader), /topg crown (give the lead back), /topg call (burst 1), /topg call 2 (burst 2), /topg grouptest, /topg grouptest 2, /topg builds")
         Msg("Crew plan: /topg plan (leader: plan everyone), /topg crew load, /topg crew add @name, /topg crew share, /topg crew off (back to my own setup), /topg bars (set up my bars as the leader planned)")
     end
 end
@@ -1459,10 +1546,19 @@ local function OnActivated()
     end
 end
 
+-- Up to 2.20.0 one number said how long an area frame stays, with 0 for "as long as the skill lasts".
+function DK.OldAreaTime()
+    local old = DK.sv.areaSecs
+    if old == nil then return end
+    if old > 0 then DK.sv.areaSkillTime, DK.sv.areaFixed = false, old end
+    DK.sv.areaSecs = nil
+end
+
 local function OnLoaded(_, addon)
     if addon ~= DK.addon then return end
     EM:UnregisterForEvent(DK.name, EVENT_ADD_ON_LOADED)
     DK.sv = ZO_SavedVars:NewAccountWide("DKPerfect_SV", 1, nil, DK.defaults)
+    DK.OldAreaTime()
     for group, c in pairs(DK.sv.colors or {}) do
         if COLOR_GROUPS[group] and type(c) == "table" and c[1] and c[2] and c[3] then DK.SetColor(group, c[1], c[2], c[3]) end
     end
@@ -1477,6 +1573,7 @@ local function OnLoaded(_, addon)
     DK.BuildStun()
     DK.BuildFrames()
     DK.BuildArea()
+    DK.BuildAim()
     DK.BuildSynergy()
     DK.InitGroup()
     if DK.BuildSettings then DK.BuildSettings() end
@@ -1514,6 +1611,7 @@ local function OnLoaded(_, addon)
 end
 
 ZO_CreateStringId("SI_BINDING_NAME_DKP_CALL_BURST", "Call group burst (countdown)")
+ZO_CreateStringId("SI_BINDING_NAME_DKP_CALL_BURST2", "Call group burst 2 (the second line-up)")
 ZO_CreateStringId("SI_BINDING_NAME_DKP_SOLO_LISTS", "Show or hide the lists while alone")
 ZO_CreateStringId("SI_BINDING_NAME_DKP_STACK_RING", "Stack ring around me on or off (burst leader)")
 EM:RegisterForEvent(DK.name, EVENT_ADD_ON_LOADED, OnLoaded)

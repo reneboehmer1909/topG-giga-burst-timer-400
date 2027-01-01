@@ -135,8 +135,14 @@ local function Lay(pair, x, y, z, w, h, yaw, c)
     end
 end
 
-local function Frame(now)
+-- A skill has one frame: using it again moves its frame.
+local function Frame(now, name)
     local oldest
+    if name then
+        for _, f in ipairs(frames) do
+            if f.name == name and f.ends > now then return f end
+        end
+    end
     for _, f in ipairs(frames) do
         if f.ends <= now then return f end
         if not oldest or f.ends < oldest.ends then oldest = f end
@@ -150,8 +156,9 @@ local function Frame(now)
     return oldest
 end
 
--- Puts a frame on the ground for this area, from now for ms.
-function DK.ShowArea(area, ms)
+-- Puts a frame on the ground for this area, from now for ms. With the skill's name and follow, the
+-- frame then goes by the skill's effect on me (see Follow).
+function DK.ShowArea(area, ms, name, follow)
     local now = GetGameTimeMilliseconds()
     local _, wx, wy, wz = GetUnitRawWorldPosition("player")
     local px, py, pz = WorldPositionToGuiRender3DPosition(wx, wy, wz)
@@ -170,10 +177,11 @@ function DK.ShowArea(area, ms)
     local y = py + LIFT
     local c = DK.color.good
 
-    local f = Frame(now)
+    local f = Frame(now, name)
     for _, t in ipairs(f.lines) do t:SetHidden(true) end
     for _, t in ipairs(f.rings) do t:SetHidden(true) end
     f.ends, f.kind = now + ms, area.kind
+    f.name, f.cast, f.follow, f.bound, f.looked = name, now, follow and name ~= nil, false, now
     if area.kind == "box" then
         local long, wide = area.radius, area.width
         local cx, cz = px + hx * long / 2, pz + hz * long / 2
@@ -204,8 +212,34 @@ function DK.ShowArea(area, ms)
     return f
 end
 
--- I used a skill: if its switch is on, its area gets a frame - for the seconds set in the menu, or
--- (0 there) for as long as the skill lasts.
+-- When my own effect of this skill, begun with this use of it, ends (ms), or nil if there is none.
+local function EffectEnd(name, castAt)
+    local best
+    for i = 1, GetNumBuffs("player") do
+        local buff, began, ends, _, _, _, _, _, _, _, _, _, mine = GetUnitBuffInfo("player", i)
+        if mine and began and ends and ends > began and began * 1000 >= castAt - 1500 and Clean(buff) == name then
+            if not best or ends > best then best = ends end
+        end
+    end
+    return best and best * 1000
+end
+
+-- The frame is bound to the skill's time: while the skill's effect runs on me the frame ends with it,
+-- also when the effect lasts longer than the skill's text says or ends early. A skill that puts no
+-- effect on me keeps the time from its text.
+local function Follow(f, now)
+    if now - f.looked < 200 then return end
+    f.looked = now
+    local ends = EffectEnd(f.name, f.cast)
+    if ends then
+        f.bound, f.ends = true, min(ends, f.cast + 60000)
+    elseif f.bound then
+        f.ends = now
+    end
+end
+
+-- I used a skill: if its switch is on, its area gets a frame - for as long as the skill lasts, or
+-- for the fixed seconds set in the menu.
 function DK.OnAreaCast(_, slot)
     if not slot or slot < FIRST_SLOT or slot > LAST_SLOT then return end
     local on, all = DK.sv.area or {}, DK.sv.areaAll
@@ -216,9 +250,12 @@ function DK.OnAreaCast(_, slot)
     if name == "" or not (all or on[name]) then return end
     local area = DK.AreaOf(id)
     if not area then return end
-    local own = (DK.sv.areaSecs or 0) * 1000
-    local ms = GetAbilityDuration(id) or 0
-    DK.ShowArea(area, own > 0 and own or ms > 0 and min(ms, 60000) or 2000)
+    if DK.sv.areaSkillTime then
+        local ms = GetAbilityDuration(id) or 0
+        DK.ShowArea(area, ms > 0 and min(ms, 60000) or 2000, name, true)
+    else
+        DK.ShowArea(area, max(1, DK.sv.areaFixed or 3) * 1000, name)
+    end
 end
 
 -- /topg test: a rectangle in front of me and a circle around me, to see what a frame looks like.
@@ -311,8 +348,9 @@ function DK.UpdateArea(now)
     ShareStack(now)
     DrawStack()
     for _, f in ipairs(frames) do
+        if f.follow and f.ends > now then Follow(f, now) end
         if f.ends > 0 and now >= f.ends then
-            f.ends = 0
+            f.ends, f.follow = 0, false
             for _, t in ipairs(f.lines) do t:SetHidden(true) end
             for _, t in ipairs(f.rings) do t:SetHidden(true) end
         end

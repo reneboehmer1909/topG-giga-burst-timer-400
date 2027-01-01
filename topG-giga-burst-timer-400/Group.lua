@@ -18,6 +18,15 @@ local callId = 0
 local heard             -- last call received: { id, impact, updated }
 local lastCooldown
 
+-- What a leader's calls look like: the big text and its color, for burst 1 and burst 2.
+-- NOTE: must be reserved on https://wiki.esoui.com/LibGroupBroadcast_IDs before a public release.
+local STYLE_PROTOCOL_ID, STYLE_PROTOCOL_NAME = 511, "DKPerfectCallStyle"
+local STYLE_CHARS, NO_COLOR = 24, 32768
+local styleProtocol
+local styles = {}       -- @name -> { [1 or 2] = { text, color } }: what that leader told
+local styleSent = {}    -- burst -> what my group was told
+local styleAt = 0
+
 local function Now() return GetGameTimeMilliseconds() end
 
 ---------------------------------------------------------------------------
@@ -178,13 +187,91 @@ local function UpdateOutbox(now)
     m.queued = protocol:Send({ kind = m.kind, id = m.id, left = left }) or m.queued
 end
 
+---------------------------------------------------------------------------
+-- The look of a call
+---------------------------------------------------------------------------
+-- Plain letters only: no color codes, links or pictures in other people's big text.
+function DK.CleanCallText(text)
+    text = tostring(text or ""):gsub("[^\32-\123\125\126]", "")
+    text = text:gsub("^%s+", ""):gsub("%s+$", "")
+    return text:sub(1, STYLE_CHARS)
+end
+
+-- Text and color of the call for burst 1 or 2: my own, or what the leader `from` told.
+function DK.CallStyle(line, from)
+    local text, color
+    if from then
+        local s = styles[from] and styles[from][line]
+        if s then text, color = s.text, s.color end
+    else
+        text, color = DK.CleanCallText(DK.sv["callText" .. line]), DK.sv["callColor" .. line]
+    end
+    if not text or text == "" then text = line == 2 and DK.CALL2 or DK.CALL end
+    return text, color or DK.color.pop
+end
+
+local function MyStyle(line)
+    local c = DK.sv["callColor" .. line]
+    local color = NO_COLOR
+    if c then color = floor(c[1] * 31 + 0.5) * 1024 + floor(c[2] * 31 + 0.5) * 32 + floor(c[3] * 31 + 0.5) end
+    return DK.CleanCallText(DK.sv["callText" .. line]), color
+end
+
+-- The leader tells the group once, and again when something changes or someone new is there.
+local function ShareStyle(now, busy)
+    if not styleProtocol or now - styleAt < 500 then return end
+    styleAt = now
+    if not IsUnitGrouped("player") or not DK.IsLeader() then styleSent = {} return end
+    if busy or DK.CrewBusy() or (styleProtocol.IsEnabled and not styleProtocol:IsEnabled()) then return end
+    for line = 1, 2 do
+        local text, color = MyStyle(line)
+        local key = text .. "|" .. color
+        if styleSent[line] ~= key then
+            local bits = {}
+            for i = 1, #text do bits[#bits + 1] = text:byte(i) bits[#bits + 1] = 7 end
+            if styleProtocol:Send({ line = line - 1, color = color, words = DK.Pack(bits) }) then styleSent[line] = key end
+            return
+        end
+    end
+end
+
+local function OnStyle(tag, data)
+    if AreUnitsEqual(tag, "player") then return end
+    local name, chars = GetUnitDisplayName(tag), {}
+    local read = DK.Reader(data.words)
+    for _ = 1, floor(#data.words * 24 / 7) do
+        local v = read(7)
+        if v == 0 then break end
+        chars[#chars + 1] = string.char(v)
+    end
+    local color
+    if data.color < NO_COLOR then
+        color = { floor(data.color / 1024) / 31, floor(data.color / 32) % 32 / 31, data.color % 32 / 31 }
+    end
+    styles[name] = styles[name] or {}
+    styles[name][data.line + 1] = { text = DK.CleanCallText(table.concat(chars)), color = color }
+end
+DK.OnStyleData = OnStyle
+
+local function InitStyle(LGB, handler)
+    local p = handler:DeclareProtocol(STYLE_PROTOCOL_ID, STYLE_PROTOCOL_NAME)
+    p:AddField(LGB.CreateNumericField("line", { minValue = 0, maxValue = 1 }))
+    p:AddField(LGB.CreateNumericField("color", { minValue = 0, maxValue = NO_COLOR }))
+    p:AddField(LGB.CreateArrayField(LGB.CreateNumericField("words", { minValue = 0, maxValue = 2 ^ 24 - 1 }), { maxLength = 7 }))
+    p:OnData(OnStyle)
+    assert(p:Finalize({ isRelevantInCombat = true, replaceQueuedMessages = false }), "call style protocol not accepted")
+    styleProtocol = p
+end
+
 local function SendBurst(kind, impact)
     if not protocol then return end
     outbox.burst = { kind = kind, id = callId, impact = impact, copies = 2, ends = Now() + 4000 }
 end
 
-local function Announce(combo)
-    callId = (callId + 1) % 8
+-- Calls for burst 1 have the numbers 0 to 3, calls for burst 2 the numbers 4 to 7. A version that
+-- knows only one burst takes both as a call and runs the burst it has.
+local function Announce(combo, line)
+    callId = (callId + 1) % 4 + (line == 2 and 4 or 0)
     combo.announced = combo.impact
     SendBurst(CALL, combo.impact)
 end
@@ -205,13 +292,14 @@ function DK.OnLeaderStep(combo)
 end
 
 -- The longest burst combo in my group: mine, and that of every member whose plan I know.
-function DK.LongestCombo()
+-- line: for burst 1 or 2; mine is then the line-up that is live.
+function DK.LongestCombo(line)
     local mine = DK.Plan()
     local longest, who = mine and mine.impact or 0, nil
     if DK.CrewMembers then
         for _, m in ipairs(DK.CrewMembers()) do
             local entry = DK.CrewEntry(m.name)
-            local plan = entry and DK.Plan(entry.setup)
+            local plan = entry and DK.CrewPlan(entry, line)
             if plan and plan.impact > longest then longest, who = plan.impact, m.name end
         end
     end
@@ -220,32 +308,43 @@ end
 
 -- Key: everyone gets time to get ready, then the longest combo of the group starts, and all hits
 -- land together at the end. Players with a shorter combo start later.
-function DK.CallBurst()
+-- line 2: the second line-up of everyone, with its own key.
+function DK.CallBurst(line)
+    line = line == 2 and 2 or 1
     if IsUnitGrouped("player") and not DK.IsLeader() then
         DK.Msg("Only the burst leader can call. Type /topg lead to take over.")
         return
     end
+    DK.SetLine(line)
     local plan = DK.Plan()
+    -- I have no second line-up myself: like everyone else without one I run burst 1.
+    if not plan and line == 2 then
+        DK.SetLine(1)
+        plan = DK.Plan()
+    end
     if not plan then DK.Msg("Your setup has no burst skills on your bars.") return end
-    local impact = Now() + DK.sv.leadIn + DK.LongestCombo()
-    local first = DK.StartCalled(impact, false)
+    local impact = Now() + DK.sv.leadIn + DK.LongestCombo(line)
+    local first = DK.StartCalled(impact, false, line)
     local combo = DK.GetCombo()
     combo.called = true
-    DK.Popup(DK.CALL, "your first skill in ", first - DK.sv.leadMs, nil, first)
+    local text, color = DK.CallStyle(line)
+    DK.Popup(text, "your first skill in ", first - DK.sv.leadMs, color, first)
     if IsUnitGrouped("player") then
-        if CanSend() then Announce(combo) else DK.Msg("|cFF9900Your group is not told.|r " .. DK.GroupStatus()) end
+        if CanSend() then Announce(combo, line) else DK.Msg("|cFF9900Your group is not told.|r " .. DK.GroupStatus()) end
     end
 end
 
 ---------------------------------------------------------------------------
 -- Receiving
 ---------------------------------------------------------------------------
-local function Follow(impact, from)
-    local first = DK.StartCalled(impact, true)
+-- mine: a test, shown with my own text and color.
+local function Follow(impact, from, line, mine)
+    local first = DK.StartCalled(impact, true, line)
     DK.TeamCall(from, impact)
     local now = Now()
     local ends = max(now + 1200, (first or impact) - DK.sv.leadMs)
-    DK.Popup(DK.CALL, from .. (first and ": your first skill in " or ""), ends, nil, first)
+    local text, color = DK.CallStyle(line, not mine and from or nil)
+    DK.Popup(text, from .. (first and ": your first skill in " or ""), ends, color, first)
 end
 
 function DK.OnGroupData(tag, data)
@@ -257,8 +356,9 @@ function DK.OnGroupData(tag, data)
                 Remember()
                 DK.Msg("Burst leader: the group crown.")
             end
-        elseif iClaimed and CanSend() then          -- someone asks who leads: I do
-            outbox.claim = { kind = CLAIM, id = 0, copies = 2, ends = Now() + 8000 }
+        else                                        -- someone asks who leads (after a loading screen or /reloadui)
+            if iClaimed and CanSend() then outbox.claim = { kind = CLAIM, id = 0, copies = 2, ends = Now() + 8000 } end
+            styleSent = {}                          -- and needs the look of my calls again
         end
         return
     end
@@ -291,7 +391,9 @@ function DK.OnGroupData(tag, data)
         if IsUnitDead("player") or GetUnitZoneIndex(tag) ~= GetUnitZoneIndex("player")
             or not IsGroupMemberInSameInstanceAsPlayer(tag) then return end
         heard = { id = data.id, impact = impact, updated = data.kind == UPDATE }
-        Follow(impact, GetUnitDisplayName(tag))
+        -- Burst 2 only from a leader whose addon knows two bursts: it has told the look of its calls.
+        local name = GetUnitDisplayName(tag)
+        Follow(impact, name, data.id >= 4 and styles[name] and 2 or 1)
     else
         -- Delays on the way only ever make a message late, so the earliest estimate is the best one.
         if data.kind == UPDATE and not heard.updated then
@@ -306,11 +408,17 @@ function DK.OnGroupData(tag, data)
 end
 
 -- Shows what a group member sees, without a group.
-function DK.GroupTest()
+function DK.GroupTest(line)
+    line = line == 2 and 2 or 1
+    DK.SetLine(line)
     local plan = DK.Plan()
+    if not plan and line == 2 then
+        DK.SetLine(1)
+        plan = DK.Plan()
+    end
     if not plan then DK.Msg("Your setup has no burst skills on your bars.") return end
-    DK.Msg("Pretending the leader called a burst.")
-    Follow(Now() + 2000 + plan.impact, "Test leader")
+    DK.Msg(line == 2 and "Pretending the leader called burst 2." or "Pretending the leader called a burst.")
+    Follow(Now() + 2000 + plan.impact, "Test leader", line, true)
 end
 
 ---------------------------------------------------------------------------
@@ -400,6 +508,7 @@ function DK.UpdateGroup(now)
     if protocol then UpdateOutbox(now) end
     -- One broadcast holds 32 bytes: a part of a plan or build and the small messages take turns.
     local busy = outbox.burst ~= nil or outbox.claim ~= nil
+    ShareStyle(now, busy)
     DK.UpdateCrew(now, busy or DK.TeamQueued())
     DK.UpdateTeam(now, busy or (DK.CrewBusy() and not IsUnitInCombat("player")))
     DK.UpdateBuilds(now)
@@ -407,6 +516,7 @@ function DK.UpdateGroup(now)
     DK.UpdateStun(now)
     DK.UpdateFrames(now)
     DK.UpdateArea(now)
+    DK.UpdateAim(now)
     DK.UpdateSynergy(now)
     UpdateBeacon(now)
 end
@@ -418,7 +528,7 @@ function DK.InitGroup()
         local ok, result, handler = pcall(function()
             local handler = LGB:RegisterHandler(DK.name)
             handler:SetDisplayName(DK.addon)
-            handler:SetDescription("Shares the moment the group burst should land, everyone's ultimate, crowd control, potion and synergy cooldowns, stamina and magicka, pulls by enemy sets, kill targets, stunned enemies, the leader's stack ring and, on request, SuperStar builds.")
+            handler:SetDescription("Shares the moment the group burst should land and the look of the call, everyone's ultimate, crowd control, potion and synergy cooldowns, stamina and magicka, pulls by enemy sets, kill targets, stunned enemies, the leader's stack ring and aim beam and, on request, SuperStar builds.")
             local p = handler:DeclareProtocol(PROTOCOL_ID, PROTOCOL_NAME)
             p:AddField(LGB.CreateNumericField("kind", { minValue = 0, maxValue = 3 }))
             p:AddField(LGB.CreateNumericField("id", { minValue = 0, maxValue = 7 }))
@@ -445,6 +555,10 @@ function DK.InitGroup()
             if not areaOk then protocolError = tostring(areaError) end
             local synergyOk, synergyError = pcall(DK.InitSynergy, LGB, handler)
             if not synergyOk then protocolError = tostring(synergyError) end
+            local styleOk, styleError = pcall(InitStyle, LGB, handler)
+            if not styleOk then protocolError = tostring(styleError) end
+            local aimOk, aimError = pcall(DK.InitAim, LGB, handler)
+            if not aimOk then protocolError = tostring(aimError) end
         end
     end
 
@@ -458,7 +572,8 @@ function DK.InitGroup()
     end)
     local warned = false
     EM:RegisterForEvent(DK.name .. "Group", EVENT_GROUP_MEMBER_JOINED, function()
-        -- New members need to know who leads.
+        -- New members need to know who leads, and what my calls look like.
+        styleSent = {}
         if iClaimed and CanSend() then
             outbox.claim = { kind = CLAIM, id = 0, copies = 2, ends = Now() + 8000 }
         end

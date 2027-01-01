@@ -111,6 +111,7 @@ function DK.PlanBars(entry, positions)
     end
     for _, s in ipairs(entry.setup.steps) do Need(s.ref) end
     for _, s in ipairs(entry.setup.buffs) do Need(s.ref) end
+    for _, s in ipairs(entry.setup.alt and entry.setup.alt.steps or {}) do Need(s.ref) end
     return bars
 end
 
@@ -229,6 +230,46 @@ end
 
 DK.Pack, DK.Reader = Pack, Reader
 
+local function PackStep(out, s)
+    local function Add(v, n) out[#out + 1] = v out[#out + 1] = n end
+    Add(s.ref, 21) Add(s.hit / 10, 10) Add(s.mode == "fixed" and 1 or 0, 1)
+    Add(s.at / 10, 10) Add(s.lead / 25, 6) Add(s.count, 4)
+end
+
+local function ReadStep(read, s)
+    s.ref, s.hit, s.mode = read(21), min(10000, read(10) * 10), read(1) == 1 and "fixed" or "auto"
+    s.at, s.lead, s.count = min(10000, read(10) * 10), min(1000, read(6) * 25), max(1, min(10, read(4)))
+end
+
+-- The second line-up of a plan: its skills, hit target and whether the order is the leader's own.
+-- 0 skills: there is none.
+local function PackLine2(out, set)
+    local function Add(v, n) out[#out + 1] = v out[#out + 1] = n end
+    local two = DK.LineOf(set, 2)
+    local steps, target = {}, 1
+    for i, s in ipairs(two and two.steps or {}) do
+        if s.ref then
+            steps[#steps + 1] = s
+            if i == two.target then target = #steps end
+        end
+    end
+    Add(#steps, 4)
+    if #steps == 0 then return end
+    Add(target - 1, 3) Add(two.manual and 1 or 0, 1)
+    for _, s in ipairs(steps) do PackStep(out, s) end
+end
+
+local function ReadLine2(read)
+    local n = read(4)
+    if n == 0 then return nil end
+    assert(n <= DK.MAX_STEPS, "bad message")
+    local line = DK.NewLine()
+    local target, manual = read(3) + 1, read(1) == 1
+    for i = 1, n do ReadStep(read, line.steps[i]) end
+    line.target, line.manual = target <= n and target or 1, manual or nil
+    return line
+end
+
 -- steps and buffs with a `ref`; empty ones are left out.
 local function PackSetup(out, set)
     local function Add(v, n) out[#out + 1] = v out[#out + 1] = n end
@@ -241,10 +282,7 @@ local function PackSetup(out, set)
     end
     for _, b in ipairs(set.buffs) do if b.ref then buffs[#buffs + 1] = b end end
     Add(FORMAT, 4) Add(#steps, 4) Add(target - 1, 3) Add(#buffs, 4)
-    for _, s in ipairs(steps) do
-        Add(s.ref, 21) Add(s.hit / 10, 10) Add(s.mode == "fixed" and 1 or 0, 1)
-        Add(s.at / 10, 10) Add(s.lead / 25, 6) Add(s.count, 4)
-    end
+    for _, s in ipairs(steps) do PackStep(out, s) end
     for _, b in ipairs(buffs) do Add(b.ref, 21) Add(b.warnMs / 100, 7) end
     return out
 end
@@ -254,11 +292,7 @@ local function ReadSetup(read)
     local set = DK.NewSetup("")
     local numSteps, target, numBuffs = read(4), read(3) + 1, read(4)
     assert(numSteps <= DK.MAX_STEPS and numBuffs <= DK.MAX_BUFFS, "bad message")
-    for i = 1, numSteps do
-        local s = set.steps[i]
-        s.ref, s.hit, s.mode = read(21), min(10000, read(10) * 10), read(1) == 1 and "fixed" or "auto"
-        s.at, s.lead, s.count = min(10000, read(10) * 10), min(1000, read(6) * 25), max(1, min(10, read(4)))
-    end
+    for i = 1, numSteps do ReadStep(read, set.steps[i]) end
     for i = 1, numBuffs do
         set.buffs[i].ref, set.buffs[i].warnMs = read(21), min(8000, read(7) * 100)
     end
@@ -362,18 +396,26 @@ local function ApplyPlan(from, plan)
     end
     local set = DK.NewSetup("Crew plan (" .. from .. ")")
     set.crewChar, set.target, set.bars, set.manual = char, plan.target, plan.bars, plan.manual
-    for i, p in ipairs(plan.steps) do
-        if p.ref then
-            local s = set.steps[i]
-            s.name, s.hit, s.mode, s.at, s.lead, s.count = Name(p.ref, i - 1), p.hit, p.mode, p.at, p.lead, p.count
-            local key = zo_strlower(s.name)
-            for _, old in ipairs(sv.setups) do
-                local samples = old.samples[key]
-                -- Keep my own measurements, unless the leader chose a different time.
-                if samples and #samples >= 3 and math.abs(Median(samples) - p.hit) <= 20 then
-                    set.samples[key] = ZO_DeepTableCopy(samples)
-                end
+    local function Take(s, p, name)
+        s.name, s.hit, s.mode, s.at, s.lead, s.count = name, p.hit, p.mode, p.at, p.lead, p.count
+        local key = zo_strlower(s.name)
+        for _, old in ipairs(sv.setups) do
+            local samples = old.samples[key]
+            -- Keep my own measurements, unless the leader chose a different time.
+            if samples and #samples >= 3 and math.abs(Median(samples) - p.hit) <= 20 then
+                set.samples[key] = ZO_DeepTableCopy(samples)
             end
+        end
+    end
+    for i, p in ipairs(plan.steps) do
+        if p.ref then Take(set.steps[i], p, Name(p.ref, i - 1)) end
+    end
+    -- The second line-up uses the same bars, so what is missing there has been said already.
+    if plan.alt then
+        set.alt = DK.NewLine()
+        set.alt.target, set.alt.manual = plan.alt.target, plan.alt.manual
+        for i, p in ipairs(plan.alt.steps) do
+            if p.ref then Take(set.alt.steps[i], p, SlottedName(p.ref) or DK.RefName(p.ref)) end
         end
     end
     local anyBuff = false
@@ -395,7 +437,7 @@ local function ApplyPlan(from, plan)
     if set.back == index then set.back = nil end
     sv.setups[index] = set
     DK.UseSetup(index)
-    DK.Msg("Crew plan from |cFFC832" .. from .. "|r is active. Your own setups are unchanged. Type /topg crew off to go back.")
+    DK.Msg("Crew plan from |cFFC832" .. from .. "|r is active" .. (set.alt and ", with a second burst" or "") .. ". Your own setups are unchanged. Type /topg crew off to go back.")
     if #missing > 0 then DK.Msg("|cFF9900Not on your bars:|r " .. table.concat(missing, ", ")) end
     if set.bars and #DK.BarNeeds(set.bars) > 0 then
         DK.Msg("Your leader also planned your skill bars. Type |cFFC832/topg bars|r to set them up (or look at them with /topg plan).")
@@ -666,6 +708,8 @@ function DK.ShareCrew(name)
                 for b = 1, 12 do out[#out + 1] = entry.bars[b] or 0 out[#out + 1] = 21 end
                 -- Since 2.7.1: the leader put the skills into an order of their own.
                 out[#out + 1] = entry.setup.manual and 1 or 0 out[#out + 1] = 1
+                -- Since 2.22.0: the second burst line-up. Older versions do not read this far.
+                PackLine2(out, entry.setup)
                 StartJob(m.name, PLAN, Pack(out))
                 SetState(m.name, "sending ...")
                 sent = sent + 1
@@ -739,15 +783,21 @@ local function OnResult(name, id, words)
     else SetState(name, "|c33FF33plan active|r") end
 end
 
+-- The press times of a member for burst 1 or 2. Someone without a second line-up runs the first.
+function DK.CrewPlan(entry, line)
+    local two = line == 2 and DK.LineOf(entry.setup, 2)
+    return two and DK.Plan(two) or DK.Plan(entry.setup)
+end
+
 -- How long before the hit this member starts, and how much time they get from me.
-function DK.CrewTiming(name)
+function DK.CrewTiming(name, line)
     local entry = DK.sv.crew[name]
     if not entry and KeyOf(name) then entry = Entry(name) end
-    local theirs, mine = entry and DK.Plan(entry.setup), DK.Plan()
+    local theirs, mine = entry and DK.CrewPlan(entry, line), DK.Plan()
     if not theirs then return nil end
     if not mine then return theirs.impact end
     -- The call waits for the longest combo I know of; the message can need about 1.1 s.
-    local notice = DK.sv.leadIn + DK.LongestCombo() - 1100
+    local notice = DK.sv.leadIn + DK.LongestCombo(line) - 1100
     return theirs.impact, notice
 end
 
@@ -776,6 +826,8 @@ local function OnMessage(tag, kind, id, words)
             plan.bars = ok and bars or nil
             local known, manual = pcall(read, 1)
             plan.manual = known and manual == 1 or nil
+            local has, alt = pcall(ReadLine2, read)
+            plan.alt = has and alt or nil
             pending = { from = name, id = id, plan = plan }
         end
     elseif DK.IsLeader() then

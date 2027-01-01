@@ -25,6 +25,7 @@ local scene, left, right
 local ui = { people = {}, bar = {}, order = {}, list = {}, listHead = {}, lines = {}, tuners = {}, stack = {} }
 local picked = ME                           -- whose plan is open: ME or an @name
 local sel = 1                               -- the bar slot being edited: 1-6 front bar, 7-12 back bar
+local tab = 1                               -- the burst line-up that is open: 1 or 2
 local lineKey, lineText = 0, nil            -- skill line shown in the list; -1: the skills on the bars
 local own = { mine = true }
 local Refresh
@@ -55,8 +56,11 @@ local function BarIndex(l) return (l.cat == HOTBAR_CATEGORY_BACKUP and 6 or 0) +
 --   off: skills of the plan that are on no bar       plan: the press times
 --   place[i]: when step i is pressed: 1 for the first skill, 2 for the next ... (only skills on a bar)
 local function Context()
+    DK.SyncLine()           -- my own setup shows the line-up of the open tab
     local e = Entry()
-    local c = { e = e, set = e.setup, step = {}, buff = {}, off = {}, place = {} }
+    local c = { e = e, set = e.setup, step = {}, buff = {}, off = {}, place = {}, line = tab }
+    -- A crew plan keeps its first line-up live; the second one is read and changed through a view.
+    if not e.mine and tab == 2 then c.set = DK.LineOf(e.setup, 2, true) end
     if e.mine then
         c.bars = DK.MyBars()
     else
@@ -245,7 +249,17 @@ local function PutSkill(c, ref, ult)
             if c.bars[b] == ref then DK.Notice(DK.RefName(ref) .. " is already on the bars. Click it there.") return end
         end
     end
+    local old = c.bars[sel]
     c.bars[sel] = ref
+    -- The other burst line-up uses the same bars: there the new skill takes the old one's place too.
+    local other = c.line == 2 and c.e.setup or DK.LineOf(c.e.setup, 2)
+    for n, s in ipairs(other and old ~= 0 and other.steps or {}) do
+        if s.ref == old then
+            other.steps[n] = DK.NewStep("", ref ~= 0 and KnownHit(c, ref) or 0)
+            other.steps[n].ref = ref ~= 0 and ref or nil
+            if ref == 0 then Compact({ e = c.e, set = other }) end
+        end
+    end
     -- What the old skill did, the new one does. Its timing starts fresh.
     if i then
         if ref == 0 then
@@ -381,6 +395,17 @@ local function Suggest(c)
         text = text .. " " .. unknown .. " skills have no hit time yet (0)" .. (e.mine and ": cast them a few times and the addon measures it." or ": set \"Hits after\" for them.")
     end
     DK.Notice(text)
+end
+
+-- Burst 2 starts as a copy of burst 1: the same skills, times and order, to change from there.
+local function CopyLine(c)
+    if c.line ~= 2 then return end
+    -- Mine: burst 2 is live while its tab is open, and burst 1 waits. A crew plan: burst 1 is the plan itself.
+    local from = c.e.mine and c.set.alt or c.e.setup
+    if not from or from == c.set then return end
+    c.set.steps, c.set.target, c.set.manual = ZO_DeepTableCopy(from.steps), from.target, from.manual
+    Changed(c)
+    DK.Notice("Burst 2 is now a copy of burst 1. Change it here; burst 1 stays.")
 end
 
 -- Skills of my setup that are no longer on my bars.
@@ -961,7 +986,16 @@ end
 
 local function BuildBottom()
     Heading(right, "Front bar", PAD, BAR_Y, 380)
-    Heading(right, "Back bar", COL2 - 46, BAR_Y, 380)
+    Heading(right, "Back bar", COL2 - 46, BAR_Y, 112)
+    -- The two burst line-ups: the same bars and buff warnings, each its own skills, order and times.
+    ui.tabs = {}
+    for n = 1, 2 do
+        ui.tabs[n] = Button(right, "", 96, 930 - PAD - 124 - (3 - n) * 102, BAR_Y - 4, function()
+            tab = n
+            ui.picking = false
+        end)
+    end
+    ui.copyLine = Button(right, "Copy burst 1", 124, 930 - PAD - 124, BAR_Y - 4, function() CopyLine(Context()) end)
     local ghost = WM:CreateTopLevelWindow(DK.name .. "PlannerGhost")
     ghost:SetDimensions(48, 48)
     ghost:SetMouseEnabled(false)
@@ -1121,6 +1155,9 @@ local function Seconds(ms) return string.format("%.1f s", ms / 1000) end
 local function DrawBottom(c)
     local e, set, plan = c.e, c.set, c.plan
     local place = c.place
+    for n, button in ipairs(ui.tabs) do button:SetText(n == c.line and "> Burst " .. n .. " <" or "Burst " .. n) end
+    ui.copyLine:SetHidden(c.line ~= 2)
+    ui.lineHead:SetText(c.line == 2 and "Burst 2: from the call to the hit" or "From the call to the hit")
     for b, sq in ipairs(ui.bar) do
         local ref = c.bars[b]
         local i, j = c.step[b], c.buff[b]
@@ -1190,18 +1227,20 @@ local function DrawBottom(c)
         end
     end
     ui.orderHint:SetText(plan and #plan.order > 1 and (set.manual and "your own order - drag to change it" or "best order - drag to change it")
-        or not plan and "empty: click a skill above, then \"In the combo\"" or "")
+        or not plan and (c.line == 2 and "burst 2 is empty: \"Copy burst 1\", or click a skill above, then \"In the combo\""
+            or "empty: click a skill above, then \"In the combo\"") or "")
     ui.orderHint:ClearAnchors()
     ui.orderHint:SetAnchor(TOPLEFT, right, TOPLEFT, PAD + 104, ui.orderY + (plan and 40 or 10))
     ui.autoOrder:SetHidden(not (plan and set.manual))
 
     -- Time line: me first, then everyone with a plan
     local rows, longest = {}, 0
-    local mine = DK.Plan()
+    -- Whoever has no second line-up runs burst 1 when burst 2 is called: that goes for me too.
+    local mine = DK.Plan() or c.line == 2 and DK.FirstLinePlan()
     if mine then rows[1] = { name = "You", key = ME, plan = mine } end
     for _, p in ipairs(People()) do
         local entry = p.name ~= ME and DK.sv.crew[p.name]
-        local theirs = entry and DK.Plan(entry.setup)
+        local theirs = entry and DK.CrewPlan(entry, c.line)
         if theirs and #rows < TL_ROWS then rows[#rows + 1] = { name = p.name, key = p.name, plan = theirs, crew = true } end
     end
     for _, d in ipairs(rows) do longest = max(longest, d.plan.impact) end
@@ -1238,7 +1277,7 @@ local function DrawBottom(c)
             local y = ui.lineY + (r - 1) * TL_H
             -- Orange: this player needs more time than my call gives them.
             local needs, gets = nil, nil
-            if d.crew then needs, gets = DK.CrewTiming(d.name) end
+            if d.crew then needs, gets = DK.CrewTiming(d.name, c.line) end
             local short = needs ~= nil and gets ~= nil and needs > gets
             row.name:SetText(d.name)
             Paint(row.name, d.key == picked and ZO_SELECTED_TEXT or ZO_NORMAL_TEXT)
@@ -1315,9 +1354,15 @@ function DK.ShowPlanner()
         return
     end
     if not scene then Build() end
+    if not SCENE_MANAGER:IsShowing(SCENE) then tab = 1 end      -- it always opens on burst 1
     DK.Rescan()
     Refresh()
     if SCENE_MANAGER:IsShowing(SCENE) then SCENE_MANAGER:ShowBaseScene() else SCENE_MANAGER:Show(SCENE) end
+end
+
+-- While the planner shows burst 2, that is the line-up my own setup has live.
+function DK.PlannerLine()
+    return scene and SCENE_MANAGER:IsShowing(SCENE) and tab or nil
 end
 
 ZO_CreateStringId("SI_DKP_PLANNER_TITLE", "Combo planner")
