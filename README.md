@@ -2,19 +2,30 @@
 
 An Elder Scrolls Online addon for PvP groups: keep your buffs up, and make all burst damage land in the same moment.
 
+**Your own play**
 - **Buff warnings:** a big icon with the key to press before a buff runs out.
 - **Burst timing:** your skill buttons flash yellow (get ready) and green (press now).
+- **Combo planner:** one window for skills and timings. It shows your two skill bars as they are in the game, with a skill tree and a search box to pick from; a click puts a skill on your real bar. For each skill you choose whether it is part of the burst combo, gets a buff warning, or both. The press order is a row you can drag; until you do, the addon picks the best order. Every character gets its own setup.
+
+**Your group**
+- **Group burst:** the leader calls it with the call key, everyone sees ATTENTION - GROUP BURST, and everyone's own skills are timed to land together. The call waits for the longest combo in the group and always runs to its end, also when the leader presses nothing.
 - **Leader beacon:** a red arrow above the burst leader, visible through walls.
-- **Group burst:** the leader calls it with the call key, everyone sees ATTENTION - GROUP BURST, and everyone's own skills are timed to land together. The call waits for the longest combo in the group.
-- **Combo planner:** one window for skills and timings. It shows your two skill bars as they are in the game, with a skill tree to pick from; a click puts a skill on your real bar. For each skill you choose whether it is part of the burst combo, gets a buff warning, or both. The press order is a row you can drag; until you do, the addon picks the best order. Every character gets its own setup.
-- **Crew plans:** in the same window the leader plans every member's bars and timings, also ahead of time for players who are not in the group, and shares them with one button. A member types `/topg bars` to set up the planned bars: owned skills are slotted at once, and for the rest the game's free respec opens.
-- **Group builds:** everyone's SuperStar build in SuperStar's own window (needs the addon SuperStar).
+- **Crew plans:** in the planner the leader plans every member's bars and timings, also ahead of time for players who are not in the group, and shares them with one button. A member types `/topg bars` to set up the planned bars: owned skills are slotted at once, and for the rest the game's free respec opens.
 - **Group ultimates:** a small list with everyone's ultimate and how full it is.
-- **Combo bars:** a bar for every burst combo that is running. Bars of the same length land together, and a late member is marked with the difference. A called burst always runs to its end, also when the leader presses nothing.
-- **Group crowd control:** for the leader, a list of who is stunned, feared or otherwise out of control and who is immune, each with a bar that runs down.
-- **Group immovable potions:** for the leader, every member's potion of immovability: time left and how much of the fight it was up.
-- **Rush of Agony:** a big BLOCK when an enemy's set pulls you or someone next to you, and a list that shows when each enemy's set can pull again (8 seconds).
+- **Combo bars:** a bar for every burst combo that is running. Bars of the same length land together, and a late member is marked with the difference.
+- **Group crowd control:** who is stunned, feared or otherwise out of control and who is immune, each with a bar that runs down.
+- **Group immovable potions:** every member's potion of immovability: time left and how much of the fight it was up.
+- **Group builds:** everyone's SuperStar build in SuperStar's own window (needs the addon SuperStar).
+
+**The enemies**
+- **Block warning:** a big BLOCK when an enemy pulls you or someone next to you (Rush of Agony, Dark Convergence, chains, Silver Leash and more) or charges you. A member who is pulled tells the group.
+- **Negate warning:** IN NEGATE for as long as you stand in a Negate, OUT OF NEGATE when you have left it.
+- **Pull sets:** a list that shows when each enemy's Rush of Agony (8 seconds) or Dark Convergence (25 seconds) can pull again.
+- **Markers:** one of the game's target markers over an enemy who wears a pull set, set the first time your crosshair touches them.
+
+**Look and checks**
 - **Colors:** the three colors of everything on screen can be chosen.
+- **Check:** `/topg check` lists in the chat what the game reports, to find out why a warning or a bar did not come.
 
 Works with any class and any skills. The default setup is a Dragonknight combo.
 
@@ -48,16 +59,17 @@ The addon needs all four: LibAddonMenu-2.0, LibGroupBroadcast, LibDebugLogger an
 | `/topg crew add @name` | Leader: start a plan for a player who is not in the group |
 | `/topg crew off` | Go back to your own setup |
 | `/topg bars` | Member: set up the skill bars your leader planned |
+| `/topg check` | List in the chat what the game reports and what the group tells |
 
 ## Status
 
 Buff warnings and burst timing have run in the live game. The combo planner and the group features are tested in simulation, with three simulated clients and the real LibGroupBroadcast, and every game function is checked against the official API list. Bug reports are welcome.
 
-Everything added since 2.7.0 (planned bars, the skill tree for your own character, the potion list, crowd control, Rush of Agony, colors) is tested in simulation only and has not run in the live game yet. The Rush of Agony detection works the way the addon Block Pooky does it.
+Everything added since 2.7.0 (planned bars, the skill tree and search for your own character, the potion list, crowd control, the enemy warnings, markers, colors) is tested in simulation only and has not run in the live game yet. The block warning and the Negate warning find their triggers the way the addon Block Pooky does.
 
-Versions can be mixed in one group: burst calls work with 2.2.0 and newer. The leader hand-over needs 2.4.0, the group lists 2.5.0, group builds and bar positions in crew plans 2.6.0, planned bars 2.7.0, crowd control and the Rush of Agony warning from the group 2.10.0. The potion list reads the group directly and needs nothing from the members.
+Versions can be mixed in one group: burst calls work with 2.2.0 and newer. The leader hand-over needs 2.4.0, the group lists 2.5.0, group builds and bar positions in crew plans 2.6.0, planned bars 2.7.0, crowd control and the Rush of Agony warning from the group 2.10.0, the Dark Convergence warning from the group 2.11.0. The potion list reads the group directly and needs nothing from the members.
 
-The LibGroupBroadcast protocol IDs 497 to 502 are not reserved yet, so another addon could in theory use the same ones.
+The LibGroupBroadcast protocol IDs 497 to 503 are not reserved yet, so another addon could in theory use the same ones.
 
 ## Disclaimer
 

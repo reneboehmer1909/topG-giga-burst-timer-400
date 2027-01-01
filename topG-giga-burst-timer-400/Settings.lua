@@ -175,6 +175,47 @@ function DK.BuildSettings()
         end },
     }
 
+    local enemyMenu = {
+        { type = "description", text = "What the enemies do to you: a big text when you have to block or stand in a Negate, and a small list of the enemies "
+            .. "whose pull set was seen. Drag the texts and the list with \"Move windows\", see them with \"Test\". "
+            .. "Something does not show although it should? Type /topg check and the chat lists what the game reports." },
+        Check("Warn me to block", "A big BLOCK when an enemy pulls you or someone next to you: Rush of Agony, Dark Convergence, a Dragonknight's chains, "
+            .. "Silver Leash, Teleport Strike, Lotus Fan or Ambush. A charge (Stampede, Critical Charge, Critical Rush) shows when its hit lands. "
+            .. "A member who is pulled by Rush of Agony or Dark Convergence tells the group, so everyone is warned. "
+            .. "No warning although there should be one? Type /topg check and the chat lists what the game reports.", "agonyWarn"),
+        Check("Warn me when I stand in a Negate", "A big IN NEGATE for as long as you stand in a Negate Magic field (or one of its morphs), "
+            .. "and OUT OF NEGATE when you have left it.", "negateWarn"),
+        Check("Show when the enemies' pull sets are ready", "A small list of the enemies whose Rush of Agony or Dark Convergence was seen. "
+            .. "Rush of Agony works once every 8 seconds, Dark Convergence (DC) once every 25: "
+            .. "green with a bar means this enemy cannot pull yet, gold means the pull can come again. The line on top shows the next possible pull.", "agonyShow"),
+        Check("Mark enemies who wear a pull set", "Puts one of the game's target markers over the head of an enemy whose Rush of Agony or Dark Convergence was seen. "
+            .. "The game only lets an addon mark the player under your crosshair, so the marker appears the first time you aim at that enemy after the pull. "
+            .. "A marker the enemy already has is left alone.", "agonyMark"),
+    }
+
+    local featureMenu = {
+        { type = "description", text = "Your own play\n"
+            .. "- Buff warnings: a big icon with the key to press before a buff runs out\n"
+            .. "- Burst combo: your skill keys flash when it is time to press\n"
+            .. "- Combo planner: skills, press order and timings in one window (/topg plan)\n\n"
+            .. "Your group\n"
+            .. "- Group burst: the leader calls it, and everyone's damage lands in the same moment\n"
+            .. "- Crew plans: the leader plans bars and timings for every member (/topg bars sets up yours)\n"
+            .. "- Ultimates: everyone's ultimate and how full it is\n"
+            .. "- Combo bars: a bar for every burst combo that is running\n"
+            .. "- Crowd control: who is stunned or feared and who is immune, with bars that run down\n"
+            .. "- Immovable potions: time left for every member, and how much of the fight it was up\n"
+            .. "- Group builds: everyone's SuperStar build (/topg builds)\n\n"
+            .. "The enemies\n"
+            .. "- Block warning: a big BLOCK when an enemy pulls or charges\n"
+            .. "- Negate warning: IN NEGATE while you stand in one, OUT OF NEGATE when you have left it\n"
+            .. "- Pull sets: when each enemy's Rush of Agony (8 s) or Dark Convergence (25 s) can pull again\n"
+            .. "- Markers: a target marker over enemies who wear a pull set\n\n"
+            .. "Look and checks\n"
+            .. "- Colors: the three colors of everything on screen\n"
+            .. "- Move windows (/topg move), Test (/topg test), Check (/topg check), Status (/topg status)" },
+    }
+
     local teamMenu = {
         { type = "description", text = "Small lists for the whole group: everyone's ultimate, a bar for every burst combo that is running, "
             .. "everyone's immovable potion and everyone's crowd control. The first two show the members who have this addon in version 2.5.0 or newer. "
@@ -185,13 +226,10 @@ function DK.BuildSettings()
         Check("Show everyone's immovable potion", "For the leader: every member's potion of immovability. The bar and the seconds show how long it still runs, "
             .. "the percentage how much of the fight it was up. Green: up. Gold: not up. Grey: dead or too far away to see. "
             .. "It is read from the group directly, so the members need no addon.", "potShow"),
-        Check("Show everyone's crowd control", "For the leader: who is stunned, feared or otherwise out of control, and who is immune, each with a bar that runs down. "
+        Check("Show everyone's crowd control", "Who is stunned, feared or otherwise out of control, and who is immune, each with a bar that runs down. "
             .. "Gold: in crowd control. Green: immune (after breaking free, or by an immovable potion). White: not immune. Grey: dead or too far away. "
-            .. "Reliable for members who have this addon in version 2.10.0 or newer; for the others it shows what the game lets you see.", "ccShow"),
-        Check("Warn me to block against Rush of Agony", "A big BLOCK when an enemy's Rush of Agony set pulls you or someone next to you. "
-            .. "The pull comes 0.8 s after the set triggers and can be blocked. A member who is pulled tells the group, so everyone is warned.", "agonyWarn"),
-        Check("Show when the enemies' Rush of Agony is ready", "A small list of the enemies whose Rush of Agony was seen. The set works once every 8 seconds: "
-            .. "green with a bar means this enemy cannot pull yet, gold means the pull can come again. The line on top shows the next possible pull.", "agonyShow"),
+            .. "A member is only shown reliably if they have this addon in version 2.10.0 or newer themselves, with sharing switched on. "
+            .. "Nothing shown although it should be? Type /topg check and the chat lists what is seen and told.", "ccList"),
         Check("Share my ultimate, combo and crowd control", "Without this the others do not see you in their lists, and you do not tell them about a pull.", "teamShare"),
         { type = "dropdown", name = "My ultimate in the list", choices = { "Automatic", "Front bar", "Back bar" },
           tooltip = "Automatic: the ultimate of your setup, otherwise the one on your front bar.",
@@ -248,11 +286,13 @@ function DK.BuildSettings()
             { type = "custom", reference = "DKPerfectPreview", createFunc = DK.BuildPreview, refreshFunc = DK.RefreshPreview,
               minHeight = 314, maxHeight = 314 },
         } },
+        { type = "submenu", name = "All features", controls = featureMenu },
         { type = "submenu", name = "Setups", controls = setupMenu },
         { type = "submenu", name = "Buff warnings", controls = buffMenu },
         { type = "submenu", name = "Burst combo", controls = burstMenu },
         { type = "submenu", name = "Group burst", controls = groupMenu },
         { type = "submenu", name = "Group overview", controls = teamMenu },
+        { type = "submenu", name = "Enemy warnings", controls = enemyMenu },
         { type = "submenu", name = "Colors", controls = colorMenu },
         { type = "description", text = DK.Libraries },
     }))

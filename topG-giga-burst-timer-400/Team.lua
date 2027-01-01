@@ -486,7 +486,12 @@ local function UpdateCC(now)
     if now - ccReadAt < 100 then return false end
     ccReadAt = now
     local s = ccMine
+    local was, wasImmune = s.kind, s.immTo ~= nil
     s.kind, s.ccFrom, s.ccTo, s.immFrom, s.immTo = MyCC(now)
+    if DK.checking and (s.kind ~= was or (s.immTo ~= nil) ~= wasImmune) then
+        DK.Msg(string.format("my crowd control: %s, immune: %s%s", s.kind and (CC_NAME[s.kind] .. (s.ccTo and string.format(" %.1f s", (s.ccTo - now) / 1000) or "")) or "none",
+            s.immTo and string.format("%.1f s", (s.immTo - now) / 1000) or "no", share and "  (told to the group)" or "  (not told: " .. (ccProtocol and "sharing is off or no group" or "no LibGroupBroadcast") .. ")"))
+    end
     if share and not ccQueued then
         -- What ran out needs no message: the others count down by themselves.
         if ccSent.kind and ccSent.ccTo and now >= ccSent.ccTo then ccSent.kind, ccSent.ccTo = nil, nil end
@@ -499,6 +504,10 @@ end
 local function OnCC(tag, data)
     if AreUnitsEqual(tag, "player") then return end
     local name, now = GetUnitDisplayName(tag), GetGameTimeMilliseconds()
+    if DK.checking then
+        DK.Msg(string.format("%s tells: %s, immune: %s", name, data.kind > 0 and (CC_NAME[data.kind] or "CC") .. (data.cc > 0 and string.format(" %.1f s", data.cc / 1000) or "") or "no crowd control",
+            data.imm > 0 and string.format("%.1f s", data.imm / 1000) or "no"))
+    end
     local m = ccTeam[name] or {}
     ccTeam[name] = m
     if data.kind > 0 then
@@ -569,7 +578,7 @@ local function DrawCC(now)
         end
         r.row:SetHidden(false)
     end
-    if DK.sv.ccShow and not DK.moving then
+    if DK.sv.ccList and not DK.moving then
         if preview then
             Add("You", 1, now - 900, now + 2100)
             Add("Member 2", nil, nil, nil, now - 2000, now + 5000)
@@ -735,9 +744,9 @@ function DK.UpdateTeam(now, busy)
         if next(ccTeam) then ccTeam = {} end
     end
     DrawBars(now)
-    if UpdateCC(now) and (DK.sv.ccShow or ccDrawn) then
+    if UpdateCC(now) and (DK.sv.ccList or ccDrawn) then
         DrawCC(now)
-        ccDrawn = DK.sv.ccShow
+        ccDrawn = DK.sv.ccList
     end
     if now - drawnAt >= 250 then
         local dt = min(1000, now - drawnAt)

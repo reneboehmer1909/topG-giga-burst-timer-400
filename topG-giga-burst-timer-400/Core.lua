@@ -6,7 +6,7 @@
 -- In a group the leader shares the impact moment and everyone counts back from it.
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.10.0" }
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.11.0" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
 local floor, max, min, abs = math.floor, math.max, math.min, math.abs
@@ -60,6 +60,7 @@ DK.defaults = {
     warnX = 0, warnY = -190,
     popX = 0, popY = -370,
     blockX = 0, blockY = -230,
+    negateX = 0, negateY = -140,
     agonyX = 430, agonyY = -60,
     textMs = 2500,        -- how long the +/- text stays after the last press or hit
     autoLearn = true,
@@ -75,9 +76,11 @@ DK.defaults = {
     ultShow = true,       -- list of everyone's ultimate
     barsShow = true,      -- a bar for every combo that is running
     potShow = false,      -- everyone's potion of immovability (for the leader)
-    ccShow = false,       -- everyone's crowd control and immunity (for the leader)
+    ccList = true,        -- everyone's crowd control and immunity
     agonyWarn = true,     -- big BLOCK when an enemy's Rush of Agony pulls
     agonyShow = true,     -- when each enemy's Rush of Agony can pull again
+    agonyMark = true,     -- the game's target marker on an enemy whose Rush of Agony was seen
+    negateWarn = true,    -- big text while I stand in a Negate
     ultBar = "auto",      -- auto | front | back: the ultimate the group sees
     barsX = 0, barsY = 300,
 }
@@ -1267,12 +1270,13 @@ local function Slash(arg)
     elseif cmd == "builds" then DK.ShowBuilds()
     elseif cmd == "plan" then DK.ShowPlanner()
     elseif cmd == "bars" then DK.SetUpBars()
+    elseif cmd == "check" or cmd == "agony" then DK.AgonyDebug()
     elseif cmd == "crew" and rest == "load" then DK.LoadCrew()
     elseif cmd == "crew" and rest == "share" then DK.ShareCrew()
     elseif cmd == "crew" and rest == "off" then DK.LeaveCrewPlan()
     elseif cmd == "crew" and rest:match("^add%s") then DK.AddCrew(rest:sub(5))
     else
-        Msg("/topg opens the settings, /topg plan the combo planner (skills and timings). Also: /topg status, test, move, reset (forget measured hit times)")
+        Msg("/topg opens the settings, /topg plan the combo planner (skills and timings). Also: /topg status, test, move, check (lists in the chat why a warning or a bar did not come), reset (forget measured hit times)")
         Msg("Group: /topg lead (I am the burst leader), /topg crown (give the lead back), /topg call, /topg grouptest, /topg builds")
         Msg("Crew plan: /topg plan (leader: plan everyone), /topg crew load, /topg crew add @name, /topg crew share, /topg crew off (back to my own setup), /topg bars (set up my bars as the leader planned)")
     end

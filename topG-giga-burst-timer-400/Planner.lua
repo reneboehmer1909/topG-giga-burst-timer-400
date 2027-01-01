@@ -698,7 +698,11 @@ local function BuildTree(container)
         control:SetSelected(selected)
         if selected then
             lineKey, lineText = data.key, data.text
-            if not ui.building then Refresh() end
+            if not ui.building then
+                -- Choosing a skill line ends a search.
+                if ui.search and ui.search:GetText() ~= "" then ui.search:SetText("") end
+                Refresh()
+            end
         end
     end, function(a, b) return a.key == b.key end)
     tree:SetExclusive(true)
@@ -730,8 +734,19 @@ local function BuildTop()
     ui.nav:SetDimensions(326, TOP_H)
     ui.nav:SetAnchor(TOPLEFT, right, TOPLEFT, 12, 50)
     ui.tree = BuildTree(ui.nav)
-    ui.lineName = Text(right, "ZoFontHeader2", 364, 48, 540, 28)
+    ui.lineName = Text(right, "ZoFontHeader2", 364, 48, 306, 28)
     ui.lineName:SetModifyTextType(MODIFY_TEXT_TYPE_UPPERCASE)
+    ui.lineName:SetWrapMode(TEXT_WRAP_MODE_ELLIPSIS)
+    -- Search: the skills of all lines whose name, or the name of one of their morphs, has the text in it.
+    local back = WM:CreateControlFromVirtual(DK.name .. "PlannerSearchBG", right, "ZO_EditBackdrop")
+    back:SetDimensions(226, 28)
+    back:SetAnchor(TOPLEFT, right, TOPLEFT, 930 - PAD - 226, 48)
+    local search = WM:CreateControlFromVirtual(DK.name .. "PlannerSearch", back, "ZO_DefaultEditForBackdrop")
+    search:SetMaxInputChars(30)
+    if search.SetDefaultText then search:SetDefaultText("Search a skill") end
+    search:SetHandler("OnTextChanged", function() Refresh() end)
+    search:SetHandler("OnEnter", function(self) self:LoseFocus() end)
+    ui.search = search
     ui.listBox = WM:CreateControlFromVirtual(DK.name .. "PlannerList", right, "ZO_ScrollContainer")
     ui.listBox:SetDimensions(560, TOP_H - 32)
     ui.listBox:SetAnchor(TOPLEFT, right, TOPLEFT, 356, 82)
@@ -799,9 +814,42 @@ local function ListData(c)
     return out
 end
 
+-- The text in the search box in small letters, nil if it is too short to search for.
+local function Query()
+    local text = ui.search and ui.search:GetText() or ""
+    text = zo_strlower((text:gsub("^%s+", ""):gsub("%s+$", "")))
+    return #text >= 2 and text or nil
+end
+
+-- All skills with the text in their name, from every skill line: the same rows as in a skill line.
+local function SearchData(query)
+    if not ui.index then
+        ui.index = {}
+        for _, line in ipairs(DK.SkillLines()) do
+            for _, row in ipairs(DK.LineRows(line.key)) do
+                local names = {}
+                for n = 1, 3 do
+                    if row[n] then names[#names + 1] = zo_strlower(DK.RefName(row[n])) end
+                end
+                ui.index[#ui.index + 1] = { row = row, text = table.concat(names, "\n") }
+            end
+        end
+    end
+    local out, found = {}, 0
+    for _, e in ipairs(ui.index) do
+        if e.text:find(query, 1, true) then
+            found = found + 1
+            if #out < LIST_ROWS then out[#out + 1] = { refs = e.row } end
+        end
+    end
+    if found == 0 then return out, "No skill has \"" .. query .. "\" in its name.", 0 end
+    return out, nil, found
+end
+
 local function DrawTop(c)
     local mine = c.e.mine == true
-    local summary = mine and lineKey == -1
+    local query = Query()
+    local summary = mine and lineKey == -1 and not query
     if ui.barsNode and ui.barsNode.control then
         ui.barsNode.control:SetText(mine and "My burst combo" or "Skills on their bars")
     end
@@ -848,8 +896,14 @@ local function DrawTop(c)
         ui.ownPlan:SetAnchor(TOPLEFT, right, TOPLEFT, 364, top)
         return
     end
-    local data, hint = ListData(c)
-    ui.lineName:SetText(lineText or "")
+    local data, hint, found
+    if query then
+        data, hint, found = SearchData(query)
+        ui.lineName:SetText(found > #data and "Search: first " .. #data .. " of " .. found or "Search: " .. found .. " found")
+    else
+        data, hint = ListData(c)
+        ui.lineName:SetText(lineText or "")
+    end
     ui.listHint:SetText(hint or "")
     ui.listHint:SetHidden(hint == nil)
     local chosen = c.bars[sel]
