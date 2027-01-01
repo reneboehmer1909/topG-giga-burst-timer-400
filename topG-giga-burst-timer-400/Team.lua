@@ -23,7 +23,7 @@ local team = {}             -- name -> { ult, pct, seen, lands, live }
 local sent = { at = -1e9 }  -- what the group last heard from me: ult, pct, lands
 local queued                -- my message while it waits in LibGroupBroadcast
 local preview               -- /topg test: sample rows until this time
-local ultRows, barRows, marker = {}, {}, nil
+local ultRows, barRows, marker, startMark = {}, {}, nil, nil
 local drawnAt = -1e9
 local barsShown = 0
 DK.team = team
@@ -74,6 +74,9 @@ local function Send(now, lands, id, pct)
         sent.at = now           -- not accepted: try again with the next ultimate update
     end
 end
+
+-- My status is waiting to go out. Long messages let it go first, so that both fit.
+function DK.TeamQueued() return queued ~= nil end
 
 local function UpdateSending(now, busy)
     if not protocol then return end
@@ -193,7 +196,12 @@ function DK.BuildTeam()
     Paint(marker, { 1, 1, 1 }, 0.9)
     marker:SetDrawLevel(3)
     marker:SetHidden(true)
-    DK.ui.ultRows, DK.ui.barRows, DK.ui.barMarker = ultRows, barRows, marker
+    -- Yellow mark on my own bar: where I have to start
+    startMark = NewBox(barWin, 3, BAR_H - 2)
+    Paint(startMark, { 1, 0.9, 0 }, 1)
+    startMark:SetDrawLevel(4)
+    startMark:SetHidden(true)
+    DK.ui.ultRows, DK.ui.barRows, DK.ui.barMarker, DK.ui.barStart = ultRows, barRows, marker, startMark
 end
 
 local function DrawUlts(now)
@@ -260,7 +268,7 @@ local function DrawBars(now)
         ref = m and m.lands
     end
 
-    local n = 0
+    local n, startAt = 0, nil
     local function Add(name, lands)
         if n >= ROWS then return end
         n = n + 1
@@ -280,12 +288,25 @@ local function DrawBars(now)
     if show then
         -- My own bar counts down from the call on, the others appear with their first press.
         local mine = combo and (IsUnitGrouped("player") or combo.follow or combo.practice) and (DK.Landing() or combo.impact)
-        if mine and now <= mine + 400 then Add("You", mine) end
+        if mine and now <= mine + 400 then
+            Add("You", mine)
+            -- Before my first press: a mark on my bar. When the bar has shrunk to it, I start.
+            local start = combo.numCasts == 0 and combo.first and combo.offs[combo.first] and combo.impact - combo.offs[combo.first]
+            if start and start > now then
+                startAt = start
+                barRows[1].text:SetText(string.format("%.1f  go in %.1f", (mine - now) / 1000, (start - now) / 1000))
+            end
+        end
         for _, name in ipairs(names) do Add(Short(name), team[name].lands) end
     end
     for i = n + 1, ROWS do barRows[i].row:SetHidden(true) end
     barsShown = n
 
+    startMark:SetHidden(startAt == nil)
+    if startAt then
+        startMark:ClearAnchors()
+        startMark:SetAnchor(TOPLEFT, barRows[1].row, TOPLEFT, NAME_W + 6 + BAR_W * min(1, (combo.impact - startAt) / SPAN) - 1, 1)
+    end
     local line = n > 0 and ref and ref > now
     marker:SetHidden(not line)
     if line then

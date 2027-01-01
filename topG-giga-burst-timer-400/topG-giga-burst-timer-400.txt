@@ -1,15 +1,20 @@
 ## Title: |c28D75AtopG-giga|r|cFFC832-burst-timer-400|r
 ## Author: @RDH
-## Version: 2.5.0
-## AddOnVersion: 250
+## Version: 2.6.0
+## AddOnVersion: 260
 ## APIVersion: 101051
 ## SavedVariables: DKPerfect_SV
-## OptionalDependsOn: LibAddonMenu-2.0 LibGroupBroadcast
-## Description: Customizable buff warnings and burst combo timing for any class, plus group burst: everyone's damage lands at the moment the burst leader's hit does. The leader can plan and share everyone's setup.
+## DependsOn: LibAddonMenu-2.0>=38
+## OptionalDependsOn: LibGroupBroadcast>=95 LibDebugLogger SuperStar
+## Description: Customizable buff warnings and burst combo timing for any class, plus group burst: everyone's damage lands at the moment the burst leader's hit does. The leader can plan and share everyone's setup. Needs LibAddonMenu-2.0. Everything in a group also needs LibGroupBroadcast and LibDebugLogger. The group builds window needs SuperStar.
 
 Core.lua
 Group.lua
 Team.lua
 Crew.lua
+Builds.lua
+Planner.xml
+Planner.lua
+Preview.lua
 Settings.lua
 Bindings.xml

@@ -1,0 +1,10 @@
+<GuiXml>
+    <Controls>
+        <!-- A skill line in the planner's tree. Same shape as the entries of the game's own skills window. -->
+        <Label name="DKPerfectPlannerNavEntry" virtual="true" font="ZoFontHeader" inherits="ZO_SelectableLabel">
+            <OnMouseUp>
+                ZO_TreeEntry_OnMouseUp(self, upInside)
+            </OnMouseUp>
+        </Label>
+    </Controls>
+</GuiXml>

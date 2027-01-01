@@ -217,7 +217,22 @@ function DK.OnComboAbandoned(combo)
     if combo.announced then SendBurst(CANCEL) end
 end
 
--- Key: countdown first, so that even slow combos fit in.
+-- The longest burst combo in my group: mine, and that of every member whose plan I know.
+function DK.LongestCombo()
+    local mine = DK.Plan()
+    local longest, who = mine and mine.impact or 0, nil
+    if DK.CrewMembers then
+        for _, m in ipairs(DK.CrewMembers()) do
+            local entry = DK.CrewEntry(m.name)
+            local plan = entry and DK.Plan(entry.setup)
+            if plan and plan.impact > longest then longest, who = plan.impact, m.name end
+        end
+    end
+    return longest, who
+end
+
+-- Key: everyone gets time to get ready, then the longest combo of the group starts, and all hits
+-- land together at the end. Players with a shorter combo start later.
 function DK.CallBurst()
     if IsUnitGrouped("player") and not DK.IsLeader() then
         DK.Msg("Only the burst leader can call. Type /topg lead to take over.")
@@ -225,11 +240,11 @@ function DK.CallBurst()
     end
     local plan = DK.Plan()
     if not plan then DK.Msg("Your setup has no burst skills on your bars.") return end
-    local start = Now() + DK.sv.leadIn
-    DK.StartCalled(start + plan.impact, false)
+    local impact = Now() + DK.sv.leadIn + DK.LongestCombo()
+    local first = DK.StartCalled(impact, false)
     local combo = DK.GetCombo()
     combo.called = true
-    DK.Popup("PREPARE BURST", "Start when your first skill flashes", start - DK.sv.leadMs)
+    DK.Popup(DK.CALL, "your first skill in ", first - DK.sv.leadMs, nil, first)
     if IsUnitGrouped("player") then
         if CanSend() then Announce(combo) else DK.Msg("|cFF9900Your group is not told.|r " .. DK.GroupStatus()) end
     end
@@ -243,7 +258,7 @@ local function Follow(impact, from)
     DK.TeamCall(from, impact)
     local now = Now()
     local ends = max(now + 1200, (first or impact) - DK.sv.leadMs)
-    DK.Popup("PREPARE BURST", from, ends)
+    DK.Popup(DK.CALL, from .. (first and ": your first skill in " or ""), ends, nil, first)
 end
 
 function DK.OnGroupData(tag, data)
@@ -388,9 +403,11 @@ end
 
 function DK.UpdateGroup(now)
     if protocol then UpdateOutbox(now) end
+    -- One broadcast holds 32 bytes: a part of a plan or build and the small messages take turns.
     local busy = outbox.burst ~= nil or outbox.claim ~= nil
-    DK.UpdateCrew(now, busy)
-    DK.UpdateTeam(now, busy)
+    DK.UpdateCrew(now, busy or DK.TeamQueued())
+    DK.UpdateTeam(now, busy or (DK.CrewBusy() and not IsUnitInCombat("player")))
+    DK.UpdateBuilds(now)
     UpdateBeacon(now)
 end
 
@@ -401,7 +418,7 @@ function DK.InitGroup()
         local ok, result, handler = pcall(function()
             local handler = LGB:RegisterHandler(DK.name)
             handler:SetDisplayName(DK.addon)
-            handler:SetDescription("Shares the moment the group burst should land, and everyone's ultimate.")
+            handler:SetDescription("Shares the moment the group burst should land, everyone's ultimate and, on request, SuperStar builds.")
             local p = handler:DeclareProtocol(PROTOCOL_ID, PROTOCOL_NAME)
             p:AddField(LGB.CreateNumericField("kind", { minValue = 0, maxValue = 3 }))
             p:AddField(LGB.CreateNumericField("id", { minValue = 0, maxValue = 7 }))
@@ -416,6 +433,8 @@ function DK.InitGroup()
             if not crewOk then protocolError = tostring(crewError) end
             local teamOk, teamError = pcall(DK.InitTeam, LGB, handler)
             if not teamOk then protocolError = tostring(teamError) end
+            local buildOk, buildError = pcall(DK.InitBuilds, LGB, handler)
+            if not buildOk then protocolError = tostring(buildError) end
         end
     end
 

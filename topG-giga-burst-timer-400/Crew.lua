@@ -1,4 +1,5 @@
 -- Crew plan: the burst leader loads everyone's skills, plans each member's setup, and shares it.
+-- A plan can also be made ahead of time for an @name, with skills picked from the game's skill lines.
 -- Skills travel as ability ids, so it works between different game languages.
 local DK = DKPerfect
 local max, min, floor = math.max, math.min, math.floor
@@ -24,7 +25,10 @@ local replyDue                      -- a leader asked for my skills
 local nextId = 0
 DK.crewState = {}                   -- @name -> text for the menu
 
-local function Changed() if DK.RefreshSettings then DK.RefreshSettings() end end
+local function Changed()
+    if DK.RefreshSettings then DK.RefreshSettings() end
+    if DK.RefreshPlanner then DK.RefreshPlanner() end
+end
 local function SetState(name, text) DK.crewState[name] = text Changed() end
 
 ---------------------------------------------------------------------------
@@ -45,6 +49,17 @@ function DK.RefName(ref)
     return zo_strformat("<<1>>", name)
 end
 
+function DK.RefIcon(ref)
+    local id = floor(ref / 2)
+    if ref % 2 == 1 then
+        -- A scribed skill: the icon of its grimoire.
+        local icon = GetCraftedAbilityIcon and GetCraftedAbilityIcon(id)
+        if icon and icon ~= "" then return icon end
+        id = GetAbilityIdForCraftedAbilityId(id)
+    end
+    return GetAbilityIcon(id)
+end
+
 -- Name of the skill as it is on my own bars, or nil.
 local function SlottedName(ref)
     for _, cat in ipairs(BARS) do
@@ -52,6 +67,57 @@ local function SlottedName(ref)
             if SlotRef(slot, cat) == ref then return zo_strformat("<<1>>", GetSlotName(slot, cat)) end
         end
     end
+    -- A plan made without seeing my bars may know the same skill under another id.
+    local want = zo_strlower(DK.RefName(ref))
+    for _, cat in ipairs(BARS) do
+        for slot = FIRST_SLOT, LAST_SLOT do
+            local name = SlotRef(slot, cat) and zo_strformat("<<1>>", GetSlotName(slot, cat))
+            if name and zo_strlower(name) == want then return name end
+        end
+    end
+end
+DK.SlottedName = SlottedName
+
+-- Everything on my own bars, front bar first, as the numbers the plans use.
+function DK.MyRefs()
+    local refs, seen = {}, {}
+    for _, cat in ipairs(BARS) do
+        for slot = FIRST_SLOT, LAST_SLOT do
+            local ref = SlotRef(slot, cat)
+            if ref and not seen[ref] then seen[ref] = true refs[#refs + 1] = ref end
+        end
+    end
+    return refs
+end
+
+-- My two bars as twelve numbers: the front bar first, five skills and then the ultimate; 0 for an empty slot.
+function DK.MyBars()
+    local bars = {}
+    for c, cat in ipairs(BARS) do
+        for slot = FIRST_SLOT, LAST_SLOT do bars[(c - 1) * 6 + slot - 2] = SlotRef(slot, cat) or 0 end
+    end
+    return bars
+end
+
+-- The twelve bar slots of a crew plan. Where the positions are not known, the skills are laid out in the
+-- order they came. Every skill the plan uses gets a place.
+function DK.PlanBars(entry, positions)
+    local bars = {}
+    for b = 1, 12 do bars[b] = positions and positions[b] or not positions and entry.refs and entry.refs[b] or 0 end
+    local function Need(ref)
+        if not ref then return end
+        for b = 1, 12 do if bars[b] == ref then return end end
+        for b = 1, 12 do if bars[b] == 0 then bars[b] = ref return end end
+    end
+    for _, s in ipairs(entry.setup.steps) do Need(s.ref) end
+    for _, s in ipairs(entry.setup.buffs) do Need(s.ref) end
+    return bars
+end
+
+-- The number of a skill of my setup, if it is on my bars.
+function DK.LocRef(name)
+    local l = DK.Loc(name)
+    return l and SlotRef(l.slot, l.cat) or nil
 end
 
 local function NameHash(name)
@@ -62,6 +128,72 @@ local function NameHash(name)
 end
 
 local function Me() return GetUnitDisplayName("player") end
+DK.NameHash = NameHash
+
+-- Other long messages (group builds) wait in the same line: one part per broadcast, crew plans first come first served.
+function DK.QueuePart(via, values) queue[#queue + 1] = { via = via, values = values } end
+
+-- A part is with LibGroupBroadcast right now. It nearly fills a broadcast, so small messages wait for it.
+function DK.CrewBusy() return inFlight ~= nil end
+
+---------------------------------------------------------------------------
+-- The game's skill lines, for planning a player who is not in the group
+---------------------------------------------------------------------------
+local lines
+
+-- Every skill line with at least one active skill: { key, text }.
+function DK.SkillLines()
+    if lines and #lines > 0 then return lines end
+    lines = {}
+    if not SKILL_TYPE_ITERATION_BEGIN or not GetProgressionSkillMorphSlotAbilityId then return lines end
+    for skillType = SKILL_TYPE_ITERATION_BEGIN, SKILL_TYPE_ITERATION_END do
+        for index = 1, GetNumSkillLines(skillType) do
+            local active = false
+            for skill = 1, GetNumSkillAbilities(skillType, index) do
+                if not IsSkillAbilityPassive(skillType, index, skill) then active = true break end
+            end
+            if active then
+                local text = zo_strformat("<<1>>", GetSkillLineNameById(GetSkillLineId(skillType, index)))
+                local class = skillType == SKILL_TYPE_CLASS and GetSkillLineClassId(skillType, index) or 0
+                if class > 0 then text = zo_strformat("<<1>>", GetClassName(GENDER_MALE, class)) .. ": " .. text end
+                lines[#lines + 1] = { key = skillType * 1000 + index, text = text }
+            end
+        end
+    end
+    return lines
+end
+
+-- The active skills of one line, one row per skill: the base skill and its morphs, in the numbers the plans use.
+function DK.LineRows(key)
+    local rows = {}
+    local skillType, index = floor(key / 1000), key % 1000
+    if key <= 0 or not GetProgressionSkillMorphSlotAbilityId then return rows end
+    for skill = 1, GetNumSkillAbilities(skillType, index) do
+        if not IsSkillAbilityPassive(skillType, index, skill) then
+            local row = { ult = IsSkillAbilityUltimate ~= nil and IsSkillAbilityUltimate(skillType, index, skill) == true }
+            if IsCraftedAbilitySkill and IsCraftedAbilitySkill(skillType, index, skill) then
+                local id = GetCraftedAbilitySkillCraftedAbilityId(skillType, index, skill)
+                if id and id > 0 then row[1] = id * 2 + 1 end
+            else
+                local progression = GetProgressionSkillProgressionId(skillType, index, skill)
+                for morph = MORPH_SLOT_ITERATION_BEGIN, MORPH_SLOT_ITERATION_END do
+                    local id = GetProgressionSkillMorphSlotAbilityId(progression, morph)
+                    if id and id > 0 and id < 2 ^ 20 then row[#row + 1] = id * 2 end
+                end
+            end
+            if #row > 0 then rows[#rows + 1] = row end
+        end
+    end
+    return rows
+end
+
+function DK.LineRefs(key)
+    local refs = {}
+    for _, row in ipairs(DK.LineRows(key)) do
+        for _, ref in ipairs(row) do refs[#refs + 1] = ref end
+    end
+    return refs
+end
 
 ---------------------------------------------------------------------------
 -- Packing
@@ -94,6 +226,8 @@ local function Reader(words)
         return v
     end
 end
+
+DK.Pack, DK.Reader = Pack, Reader
 
 -- steps and buffs with a `ref`; empty ones are left out.
 local function PackSetup(out, set)
@@ -192,7 +326,12 @@ local function SendLoadout(leader, id)
         local l = b.on and DK.Loc(b.name)
         set.buffs[i] = { ref = l and SlotRef(l.slot, l.cat) or nil, warnMs = b.warnMs }
     end
-    Enqueue(LOADOUT, NameHash(leader), id, Pack(PackSetup(out, set)))
+    PackSetup(out, set)
+    -- Since 2.6.0: where each skill sits, twelve slots. Older versions do not read this far.
+    local index = {}
+    for i, ref in ipairs(refs) do index[ref] = i end
+    for _, ref in ipairs(DK.MyBars()) do out[#out + 1] = index[ref] or 0 out[#out + 1] = 4 end
+    Enqueue(LOADOUT, NameHash(leader), id, Pack(out))
 end
 
 local function FindBuff(name)
@@ -297,6 +436,55 @@ local function Members()
 end
 DK.CrewMembers = Members
 
+-- A plan made ahead of time may be spelled differently from the real @name.
+local function KeyOf(name)
+    local crew = DK.sv.crew
+    if crew[name] then return name end
+    local low = zo_strlower(name)
+    for key in pairs(crew) do
+        if zo_strlower(key) == low then return key end
+    end
+end
+DK.CrewKey = KeyOf
+
+-- The plan of a group member, filed under their real @name from now on.
+local function Entry(name)
+    local crew, key = DK.sv.crew, KeyOf(name)
+    if key and key ~= name then
+        crew[name], crew[key] = crew[key], nil
+        DK.crewState[key] = nil
+    end
+    return crew[name]
+end
+DK.CrewEntry = Entry
+
+-- Planning ahead: a player who is not in my group right now. Returns the name the plan is filed under.
+function DK.AddCrew(name)
+    name = (name or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if name == "" then return nil end
+    if name:sub(1, 1) ~= "@" then name = "@" .. name end
+    if #name < 3 or #name > 40 or name:find("%s") then
+        DK.Notice("That does not look like an @name: " .. name)
+        return nil
+    end
+    if zo_strlower(name) == zo_strlower(Me()) then
+        DK.Notice("That is you. Your own skills are under \"You\" in the combo planner.")
+        return nil
+    end
+    local key = KeyOf(name)
+    if key then
+        DK.Notice(key .. " already has a plan. It is chosen below.")
+        return key
+    end
+    for _, m in ipairs(Members()) do
+        if zo_strlower(m.name) == zo_strlower(name) then name = m.name end
+    end
+    DK.sv.crew[name] = { setup = DK.NewSetup(""), refs = {}, edited = true }
+    DK.Notice("New plan for " .. name .. ". Pick their skills below. Share it once you are in a group with them.")
+    Changed()
+    return name
+end
+
 local function CanLead()
     if not protocol then DK.Notice(DK.GroupStatus())
     elseif protocol.IsEnabled and not protocol:IsEnabled() then DK.Notice("Crew plans are switched off: turn on \"Allow Sending\" for this addon in the LibGroupBroadcast settings.")
@@ -328,7 +516,7 @@ function DK.ShareCrew(name)
     local sent = 0
     for _, m in ipairs(Members()) do
         if not name or m.name == name then
-            local entry = DK.sv.crew[m.name]
+            local entry = Entry(m.name)
             if not entry then SetState(m.name, "|cFF9900no plan - press Load crew first|r")
             elseif not HasSteps(entry) then SetState(m.name, "|cFF9900no burst skills planned|r")
             else
@@ -339,7 +527,7 @@ function DK.ShareCrew(name)
         end
     end
     if sent > 0 then DK.Notice("Sharing the plan with " .. sent .. " player(s). A few seconds each.")
-    else DK.Notice("Nobody to share with yet. Press \"Load crew\" first.") end
+    else DK.Notice("Nobody to share with yet. Press \"Load crew\" first, or add the players by @name.") end
 end
 
 local function OnLoadout(name, tag, words)
@@ -347,14 +535,32 @@ local function OnLoadout(name, tag, words)
     local refs = {}
     for i = 1, read(4) do refs[i] = read(21) end
     local set = ReadSetup(read)
-    local entry = DK.sv.crew[name]
+    -- Newer versions also say where each skill sits: front bar, then back bar.
+    local positions
+    local ok, slots = pcall(function()
+        local t = {}
+        for b = 1, 12 do t[b] = read(4) end
+        return t
+    end)
+    if ok then
+        local any = false
+        positions = {}
+        for b = 1, 12 do
+            positions[b] = refs[slots[b]] or 0
+            if positions[b] ~= 0 then any = true end
+        end
+        if not any then positions = nil end
+    end
+    local entry = Entry(name)
     local class = zo_strformat("<<1>>", GetUnitClass(tag) or "")
     -- A plan the leader worked on is kept. One that was only loaded, or is for another class, is replaced.
     if not entry or not HasSteps(entry) or entry.edited == false or (entry.class or class) ~= class then
         entry = { setup = set, edited = false }
         DK.sv.crew[name] = entry
+        entry.bars = nil
     end
     entry.refs, entry.class = refs, class
+    if entry.edited == false or not entry.bars then entry.bars = DK.PlanBars(entry, positions) end
     if jobs[name] and jobs[name].kind == REQUEST then jobs[name] = nil end
     SetState(name, "skills loaded")
 end
@@ -369,7 +575,7 @@ local function OnResult(name, id, words)
     end
     if code == DECLINED then SetState(name, "|cFF9900has crew plans turned off|r") return end
     if code ~= APPLIED then return end
-    local entry, missing = DK.sv.crew[name], {}
+    local entry, missing = Entry(name), {}
     if entry then
         local function Check(list, first)
             local n = first
@@ -390,11 +596,13 @@ end
 -- How long before the hit this member starts, and how much time they get from me.
 function DK.CrewTiming(name)
     local entry = DK.sv.crew[name]
+    if not entry and KeyOf(name) then entry = Entry(name) end
     local theirs, mine = entry and DK.Plan(entry.setup), DK.Plan()
     if not theirs then return nil end
     if not mine then return theirs.impact end
     local notice = mine.impact - 1100       -- the message can need about this long
-    if DK.sv.announce == "key" then notice = notice + DK.sv.leadIn
+    -- With the call key, the call already waits for the longest combo I know of.
+    if DK.sv.announce == "key" then notice = DK.sv.leadIn + DK.LongestCombo() - 1100
     elseif DK.sv.announce == "second" and mine.order[2] then notice = notice - mine.press[mine.order[2]] end
     return theirs.impact, notice
 end
@@ -477,7 +685,7 @@ function DK.UpdateCrew(now, busy)
     if not inFlight and not busy and queue[1] then
         local part = table.remove(queue, 1)
         inFlight = { part = part, since = clock }
-        protocol:Send(part)
+        if part.via then part.via:Send(part.values) else protocol:Send(part) end
     end
 end
 

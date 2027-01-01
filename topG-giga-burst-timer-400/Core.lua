@@ -6,7 +6,7 @@
 -- In a group the leader shares the impact moment and everyone counts back from it.
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.5.0" }
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.6.0" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
 local floor, max, min, abs = math.floor, math.max, math.min, math.abs
@@ -16,6 +16,7 @@ local GCD = 1000
 local BARS = { HOTBAR_CATEGORY_PRIMARY, HOTBAR_CATEGORY_BACKUP }
 DK.MAX_BUFFS, DK.MAX_STEPS = 8, 8
 local TEXT_ROWS = DK.MAX_STEPS + 1
+DK.CALL = "ATTENTION - GROUP BURST"     -- the big text when a group burst is called
 
 DK.defaults = {
     uptime = true,
@@ -34,11 +35,12 @@ DK.defaults = {
     -- group
     joinCalls = true,
     announce = "key",     -- first | second | key
-    leadIn = 2500,        -- head start when the burst is called with the key
+    leadIn = 2500,        -- call key: time to get ready before the longest combo of the group has to start
     beacon = true,
     crewAccept = true,    -- the burst leader may send me a setup
     crew = {},            -- as leader: @name -> planned setup
     teamShare = true,     -- the group sees my ultimate and my combo
+    buildShare = true,    -- the group may load my SuperStar build
     ultShow = true,       -- list of everyone's ultimate
     barsShow = true,      -- a bar for every combo that is running
     ultBar = "auto",      -- auto | front | back: the ultimate the group sees
@@ -335,10 +337,10 @@ local function BuildUI()
         ui.rows[i] = r
     end
 
-    ui.popWin = NewWindow("Popup", 1100, 130, "popX", "popY")
-    ui.pop = NewLabel(ui.popWin, 72, 1100, 84)
+    ui.popWin = NewWindow("Popup", 1300, 124, "popX", "popY")
+    ui.pop = NewLabel(ui.popWin, 64, 1300, 78)
     ui.pop:SetAnchor(TOP, ui.popWin, TOP, 0, 0)
-    ui.popSub = NewLabel(ui.popWin, 30, 1100, 40)
+    ui.popSub = NewLabel(ui.popWin, 30, 1300, 40)
     ui.popSub:SetAnchor(TOP, ui.pop, BOTTOM, 0, 0)
 
     MoveLabel(ui.warnWin, "Buff warnings")
@@ -350,10 +352,11 @@ end
 -- Big popup
 ---------------------------------------------------------------------------
 local popup
-function DK.Popup(text, sub, untilMs, color)
-    popup = { ends = untilMs, color = color or { 0.2, 1, 0.35 } }
+-- countTo: a moment the second line counts down to, in tenths of a second.
+function DK.Popup(text, sub, untilMs, color, countTo)
+    popup = { ends = untilMs, color = color or { 0.2, 1, 0.35 }, sub = sub or "", countTo = countTo }
     ui.pop:SetText(text)
-    ui.popSub:SetText(sub or "")
+    ui.popSub:SetText(countTo and string.format("%s%.1f s", popup.sub, max(0, countTo - Now()) / 1000) or popup.sub)
 end
 
 local function UpdatePopup(now)
@@ -366,6 +369,7 @@ local function UpdatePopup(now)
     end
     local c = popup.color
     if (now % 300) < 170 then ui.pop:SetColor(c[1], c[2], c[3], 1) else ui.pop:SetColor(1, 1, 1, 1) end
+    if popup.countTo then ui.popSub:SetText(string.format("%s%.1f s", popup.sub, max(0, popup.countTo - now) / 1000)) end
 end
 
 ---------------------------------------------------------------------------
@@ -436,6 +440,7 @@ local function KeyText(where)
     end
     return text
 end
+DK.KeyText = KeyText
 
 ---------------------------------------------------------------------------
 -- Hit delays (configured, then measured)
@@ -722,6 +727,7 @@ local function Short(name)
     if not name:find(" ") then return name:sub(1, 4) end
     return (name:gsub("(%S)%S*%s*", "%1"))
 end
+DK.ShortName = Short
 
 local function DrawText()
     local n = 0
@@ -1062,7 +1068,7 @@ function DK.SetMoving(on)
     ApplyFlashes()
     combo, popup, textUntil = nil, nil, 0
     ClearText()
-    ui.pop:SetText(on and "PREPARE BURST" or "")
+    ui.pop:SetText(on and DK.CALL or "")
     ui.pop:SetColor(0.2, 1, 0.35, 1)
     ui.popSub:SetText("")
     if on then ui.big:SetText("|c33FF33+12 ms|r") end
@@ -1091,10 +1097,10 @@ function DK.Test()
         NewCombo(Now() + 1500 + plan.impact, plan, false)
         combo.called, combo.practice = true, true
     end
-    DK.Popup("PREPARE BURST", "Test", Now() + 1500)
+    DK.Popup(DK.CALL, "Test", Now() + 1500)
     DK.TeamPreview(plan and combo.impact)
     if plan or next(loc) then Msg("Test: buff warnings for 4 s and a practice burst. Press each skill when its key flashes green.")
-    else Msg("|cFF9900Nothing to test yet:|r none of the skills in your setup are on your bars. Type /topg to pick them.") end
+    else Msg("|cFF9900Nothing to test yet:|r none of the skills in your setup are on your bars. Type /topg plan to choose them.") end
 end
 
 function DK.ResetLearned()
@@ -1125,7 +1131,7 @@ function DK.Summary()
     local lines = { "Setup: |cFFFFFF" .. setup.name .. "|r"
         .. (setup.crewChar and "  (sent by your burst leader - your changes here are replaced when they share again)" or "") }
     if #buffs + #steps + #noBuffs + #noSteps == 0 then
-        lines[#lines + 1] = "|cFF9900Nothing is set up yet.|r Open \"Buff warnings\" or \"Burst combo\" below and pick your skills."
+        lines[#lines + 1] = "|cFF9900Nothing is set up yet.|r Press \"Open combo planner\" below and click the skills on your bars."
     else
         lines[#lines + 1] = "Buff warnings: " .. (not DK.sv.uptime and "turned off" or #buffs > 0 and "|cFFFFFF" .. table.concat(buffs, ", ") .. "|r" or "none")
         local plan = DK.Plan()
@@ -1144,10 +1150,24 @@ function DK.Summary()
     return table.concat(lines, "\n")
 end
 
+-- The other addons this one uses, and whether they are there. For the settings menu and /topg status.
+function DK.Libraries()
+    local function Line(name, loaded, what)
+        return name .. ": " .. (loaded and "|c33FF33installed|r" or "|cFF9900missing|r") .. " - " .. what
+    end
+    return table.concat({
+        "Libraries this addon uses (get them from esoui.com or with Minion):",
+        Line("LibAddonMenu-2.0", LibAddonMenu2 ~= nil, "needed, for this menu"),
+        Line("LibGroupBroadcast", LibGroupBroadcast ~= nil, "for everything in a group: burst calls, crew plans, ultimates, combo bars"),
+        Line("LibDebugLogger", LibDebugLogger ~= nil, "needed by LibGroupBroadcast"),
+        Line("SuperStar", type(SuperStar) == "table" and SuperStar.fetchShareLink ~= nil, "only for the group builds window"),
+    }, "\n")
+end
+
 -- The burst combo in press order, for the settings menu.
 function DK.PlanText()
     local plan = DK.Plan()
-    if not plan then return "|cFF9900No burst skill on your bars yet.|r Pick your skills below, in the order you press them." end
+    if not plan then return "|cFF9900No burst skill on your bars yet.|r Open the combo planner (/topg plan), click a skill on your bars and put it in the combo." end
     local lines = DK.PlanLines(plan, setup, function(_, i) return StepName(i) end)
     table.insert(lines, 1, "Press order (time after your first skill):")
     lines[#lines + 1] = "Everything lands |cFFFFFF" .. Secs(plan.impact) .. "|r after the first press."
@@ -1188,6 +1208,7 @@ function DK.Status()
         Msg("Everything lands " .. floor(plan.impact) .. " ms after the first skill.")
     end
     Msg(DK.GroupStatus())
+    for line in DK.Libraries():gmatch("[^\n]+") do Msg(line) end
 end
 
 local function Slash(arg)
@@ -1202,13 +1223,16 @@ local function Slash(arg)
     elseif cmd == "lead" then DK.ClaimLead()
     elseif cmd == "leader" or cmd == "crown" then DK.SetLeader(cmd == "crown" and "crown" or rest)
     elseif cmd == "grouptest" then DK.GroupTest()
+    elseif cmd == "builds" then DK.ShowBuilds()
+    elseif cmd == "plan" then DK.ShowPlanner()
     elseif cmd == "crew" and rest == "load" then DK.LoadCrew()
     elseif cmd == "crew" and rest == "share" then DK.ShareCrew()
     elseif cmd == "crew" and rest == "off" then DK.LeaveCrewPlan()
+    elseif cmd == "crew" and rest:match("^add%s") then DK.AddCrew(rest:sub(5))
     else
-        Msg("/topg opens the settings. Also: /topg status, test, move, reset (forget measured hit times)")
-        Msg("Group: /topg lead (I am the burst leader), /topg crown (give the lead back), /topg call, /topg grouptest")
-        Msg("Crew plan: /topg crew load, /topg crew share, /topg crew off (back to my own setup)")
+        Msg("/topg opens the settings, /topg plan the combo planner (skills and timings). Also: /topg status, test, move, reset (forget measured hit times)")
+        Msg("Group: /topg lead (I am the burst leader), /topg crown (give the lead back), /topg call, /topg grouptest, /topg builds")
+        Msg("Crew plan: /topg plan (leader: plan everyone), /topg crew load, /topg crew add @name, /topg crew share, /topg crew off (back to my own setup)")
     end
 end
 
@@ -1234,7 +1258,7 @@ local function Greet()
     end
     if next(loc) == nil and not told[char] then
         told[char] = true
-        Msg("None of the skills in your setup \"" .. setup.name .. "\" are on your bars. Type |cFFC832/topg|r to pick your skills"
+        Msg("None of the skills in your setup \"" .. setup.name .. "\" are on your bars. Type |cFFC832/topg plan|r to set up your skills"
             .. (IsUnitGrouped("player") and ", or let your burst leader send you a plan." or "."))
     end
 end
@@ -1261,7 +1285,7 @@ local function FirstVisit()
             index = #sv.setups + 1
             sv.setups[index] = DK.NewSetup(zo_strformat("<<1>>", GetUnitName("player")))
             Msg("New empty setup \"" .. sv.setups[index].name .. "\" for this character, because none of the skills of \""
-                .. one.name .. "\" are on your bars. Type |cFFC832/topg|r to pick your skills or to choose another setup.")
+                .. one.name .. "\" are on your bars. Type |cFFC832/topg plan|r to set up your skills, or |cFFC832/topg|r to choose another setup.")
             sv.told = sv.told or {}
             sv.told[char] = true
         end
@@ -1302,8 +1326,13 @@ local function OnLoaded(_, addon)
     EM:RegisterForEvent(DK.name, EVENT_PLAYER_COMBAT_STATE, function(_, inCombat)
         if inCombat and DK.moving then DK.SetMoving(false) end      -- never fight with the addon paused
     end)
-    EM:RegisterForEvent(DK.name, EVENT_ACTION_SLOT_UPDATED, DK.Rescan)
-    EM:RegisterForEvent(DK.name, EVENT_ACTION_SLOTS_ALL_HOTBARS_UPDATED, DK.Rescan)
+    -- The bars changed: find the skills again, and show the new bars in the planner if it is open.
+    local function OnBars()
+        DK.Rescan()
+        if DK.RefreshPlanner then DK.RefreshPlanner() end
+    end
+    EM:RegisterForEvent(DK.name, EVENT_ACTION_SLOT_UPDATED, OnBars)
+    EM:RegisterForEvent(DK.name, EVENT_ACTION_SLOTS_ALL_HOTBARS_UPDATED, OnBars)
 
     EM:RegisterForEvent(DK.name, EVENT_EFFECT_CHANGED, OnEffectChanged)
     -- Only my own casts: an ally's copy of the same buff must not hide my warning.
