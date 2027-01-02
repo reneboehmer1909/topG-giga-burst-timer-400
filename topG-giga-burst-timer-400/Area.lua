@@ -309,12 +309,17 @@ end
 
 local function DrawStack()
     local center, radius = nil, nil
+    -- The colors are the leader's if the leader chose any, else the ones of my own Colors menu.
+    local inside, outside = DK.sv.stackColorIn, DK.sv.stackColorOut
     if DK.sv.stackSee and not DK.moving then
         if IsUnitGrouped("player") then
             local leader = DK.LeaderTag()
             if leader then
                 if AreUnitsEqual(leader, "player") then radius = DK.sv.stackOn and DK.sv.stackRadius or nil
-                else radius = stackTold[GetUnitDisplayName(leader)] end
+                else
+                    radius = stackTold[GetUnitDisplayName(leader)]
+                    inside, outside = DK.StackColors(GetUnitDisplayName(leader))
+                end
                 if radius and IsUnitOnline(leader) and not IsUnitDead(leader)
                     and GetUnitZoneIndex(leader) == GetUnitZoneIndex("player") then center = leader end
             end
@@ -331,7 +336,7 @@ local function DrawStack()
     local away = sqrt((lx - mx) ^ 2 + (lz - mz) ^ 2) / 100
     local x, y, z = WorldPositionToGuiRender3DPosition(lx, ly, lz)
     -- Green while I am inside, gold when I am too far from the leader.
-    Lay(stackRing, x, y + LIFT, z, radius * 2, radius * 2, 0, away <= radius and DK.color.good or DK.color.warn)
+    Lay(stackRing, x, y + LIFT, z, radius * 2, radius * 2, 0, away <= radius and (inside or DK.color.good) or (outside or DK.color.warn))
 end
 
 function DK.InitArea(LGB, handler)

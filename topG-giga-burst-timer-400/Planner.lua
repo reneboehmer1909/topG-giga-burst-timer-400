@@ -1245,7 +1245,7 @@ local function DrawBottom(c)
     end
     for _, d in ipairs(rows) do longest = max(longest, d.plan.impact) end
     -- The whole cycle is shown: the call key, the time to get ready, then every combo.
-    local ready = longest > 0 and DK.sv.leadIn or 0
+    local ready = longest > 0 and DK.LeadIn(c.line) or 0
     if ready > 0 then
         table.insert(rows, 1, { name = "Call key", call = true })
         rows[TL_ROWS + 1] = nil

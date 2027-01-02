@@ -19,9 +19,13 @@ local PROTOCOL_ID, PROTOCOL_NAME = 496, "DKPerfectAim"
 -- What the game reports to the wearer when their Dark Convergence triggers ("effect gained" with me
 -- as the source): the ability the proc trackers Cooldowns and ExoYs Proc Set Timer watch for this set.
 local CONVERGENCE = 159388
+-- The same for Rush of Agony.
+local AGONY = 159279
+local FIRST_SLOT, LAST_SLOT = 3, 8
 local ART = DK.addon .. "/art/"
 local HALF_PI = math.pi / 2
-local DEEP = 3                  -- metres the beam reaches below the leader's feet, for sloping ground
+local DEEP = 30                 -- metres a beam that the ground hides reaches below the feet, so that it
+                                -- stands on the floor wherever the floor is
 local LIFT = 0.15               -- metres the ring lies above that height
 local MOVED = 150               -- cm the place has to move before the group is told again
 local KEY_MS = 30000            -- the longest the key keeps the beam on
@@ -36,7 +40,10 @@ local keyUntil = 0              -- switched on with the key until then
 local keyFixed = false          -- put down with the key: it stays where it is
 local keyDownAt, keyWasOn       -- while the key is held: since when, and whether the beam was on before
 local HOLD_MS = 350             -- holding the key longer than this is aiming, shorter is a tap
-local setUntil = 0              -- my Dark Convergence triggered: on until then
+local auto = { ends = 0, place = "look" }   -- one of my sets or skills triggered the beam: on until then, and where
+local lastSet = {}              -- ability -> when that set last triggered
+local burstLine = 1             -- whether my last called burst was burst 1 or 2
+local skills, skillsAt = nil, -1e9
 local preview = 0               -- /topg test
 local sent                      -- what the group last heard from me: { x, y, z, ends }
 local queued                    -- since when a message waits in LibGroupBroadcast
@@ -44,7 +51,14 @@ local queued                    -- since when a message waits in LibGroupBroadca
 -- off. The fields of the message cannot change any more, so these choices ride on a message without
 -- time left, in its color field: 1 + (1 if the ring is on) + 2 * the radius in half metres.
 -- To 2.23.0 that is "no beam", which is true in that moment: it is only sent while no beam is on.
-local opts = {}                 -- leader's name -> { ring = true or false, radius = metres }
+-- Since 2.25.0 the same message carries the leader's colors for the stack ring, in fields that are
+-- empty in it: y says which are set (25 * (1 for inside + 2 for outside)), x and z are the two
+-- colors (25 * the color in 15 bits). 2.24.0 sends and reads none of this.
+-- Since 2.26.0 its width and height carry more of the beam's look. width - 2: 1 = the ground and
+-- walls hide it, 2 = it does not pulse, 4 = no bright middle. height - 2: how many steps of 5 % it
+-- is more see-through. Older versions send 2 and 2: seen through everything, pulsing, with a middle,
+-- fully opaque.
+local opts = {}                 -- leader's name -> { ring = true or false, radius = metres, stackIn, stackOut = colors or nil }
 local optSent                   -- the number my group last heard; nil: nothing yet
 local optQueued                 -- { since, code }: that message waits in LibGroupBroadcast
 local shown                     -- where the beam is drawn right now: { x, y, z }
@@ -72,20 +86,78 @@ function DK.BuildAim()
     ring = { NewTexture("ring.dds"), NewTexture("ring.dds") }
     DK.ui.aimBeam, DK.ui.aimCore, DK.ui.aimRing = beam, core, ring
     EM:RegisterForEvent(DK.name .. "Aim", EVENT_PLAYER_ACTIVATED, function() told, opts, shown = {}, {}, nil end)
-    EM:RegisterForEvent(DK.name .. "AimDC", EVENT_COMBAT_EVENT, DK.OnOwnConvergence)
-    EM:AddFilterForEvent(DK.name .. "AimDC", EVENT_COMBAT_EVENT, REGISTER_FILTER_ABILITY_ID, CONVERGENCE,
-        REGISTER_FILTER_SOURCE_COMBAT_UNIT_TYPE, COMBAT_UNIT_TYPE_PLAYER)
+    for key, id in pairs({ AimDC = CONVERGENCE, AimRoA = AGONY }) do
+        EM:RegisterForEvent(DK.name .. key, EVENT_COMBAT_EVENT, DK.OnOwnSet)
+        EM:AddFilterForEvent(DK.name .. key, EVENT_COMBAT_EVENT, REGISTER_FILTER_ABILITY_ID, id,
+            REGISTER_FILTER_SOURCE_COMBAT_UNIT_TYPE, COMBAT_UNIT_TYPE_PLAYER)
+    end
+    EM:RegisterForEvent(DK.name .. "AimSkill", EVENT_ACTION_SLOT_ABILITY_USED, DK.OnAimSkill)
 end
 
--- My own Dark Convergence triggered: the beam marks the place for the group.
-function DK.OnOwnConvergence(_, result, isError, _, _, _, _, _, _, _, _, _, _, _, _, _, abilityId)
-    if isError or abilityId ~= CONVERGENCE or not DK.sv.aimDC then return end
+-- One of my sets or skills puts the beam up for secs seconds. place: "look" (where I look in this
+-- moment; it stays there) or "me" (on me; it moves with me).
+local function Fire(secs, place)
+    if IsUnitGrouped("player") and not DK.IsLeader() then return end
+    auto.ends, auto.place = GetGameTimeMilliseconds() + secs * 1000, place
+    mine = nil
+end
+
+-- One of my own sets triggered: Dark Convergence or Rush of Agony.
+function DK.OnOwnSet(_, result, isError, _, _, _, _, _, _, _, _, _, _, _, _, _, abilityId)
+    local sv = DK.sv
+    if isError or not (abilityId == CONVERGENCE and sv.aimDC or abilityId == AGONY and sv.aimAgony) then return end
     if result ~= ACTION_RESULT_EFFECT_GAINED and result ~= ACTION_RESULT_EFFECT_GAINED_DURATION then return end
     local now = GetGameTimeMilliseconds()
     -- The game reports one trigger more than once.
-    if setUntil - now > DK.sv.aimDCSecs * 1000 - 1000 then return end
-    setUntil = now + DK.sv.aimDCSecs * 1000
-    mine = nil          -- it stands where I look in this moment
+    if now - (lastSet[abilityId] or -1e9) < 1000 then return end
+    lastSet[abilityId] = now
+    Fire(sv.aimDCSecs, sv.aimPlaceSet)
+end
+
+local function SlotName(slot, cat)
+    local raw = GetSlotName(slot, cat)
+    return raw and raw ~= "" and zo_strformat("<<1>>", raw) or nil
+end
+
+-- The skills on my two bars, each once, in the order of the bars; after them the ones that are
+-- switched on but not on the bars right now, so that they can be seen and switched off.
+function DK.AimSkills()
+    local now = GetGameTimeMilliseconds()
+    if skills and now - skillsAt < 500 then return skills end
+    skills, skillsAt = {}, now
+    local seen = {}
+    for _, name in ipairs(DK.SlottedNames()) do
+        if not seen[name] then
+            seen[name] = true
+            skills[#skills + 1] = { name = name, label = "Beam when I use: " .. name }
+        end
+    end
+    local others = {}
+    for name, on in pairs(DK.sv.aimSkills or {}) do
+        if on and not seen[name] then others[#others + 1] = name end
+    end
+    table.sort(others)
+    for _, name in ipairs(others) do
+        skills[#skills + 1] = { name = name, label = "Beam when I use: " .. name .. " (not on your bars right now)" }
+    end
+    return skills
+end
+
+-- I used a skill that is switched on as a trigger.
+function DK.OnAimSkill(_, slot)
+    if not slot or slot < FIRST_SLOT or slot > LAST_SLOT then return end
+    local sv = DK.sv
+    if not sv.aimSkills or next(sv.aimSkills) == nil then return end
+    local cat = GetActiveHotbarCategory()
+    local name = SlotName(slot, cat)
+    if not name or not sv.aimSkills[name] then return end
+    local secs = sv.aimSkillSecs
+    if secs <= 0 then
+        -- As long as the skill lasts; a skill without a duration gets 3 seconds.
+        local ms = GetAbilityDuration(DK.SlotAbilityId(slot, cat) or 0) or 0
+        secs = ms > 0 and min(30, max(2, ms / 1000)) or 3
+    end
+    Fire(secs, sv.aimPlaceSkill)
 end
 
 -- The place on the ground I look at, as a world position.
@@ -115,22 +187,25 @@ local function AimPoint()
 end
 
 -- As the one who calls: should my beam be on right now, and until when? The second value: it stays
--- where it first stood.
+-- where it first stood. The third: "look" (where I look) or "me" (on me).
 local function Wanted(now)
-    if preview > now then return preview end
-    if IsUnitGrouped("player") and not DK.IsLeader() then keyUntil, burst, setUntil = 0, nil, 0 return nil end
-    if keyUntil > now then return keyUntil, keyFixed and not keyDownAt end
-    -- The set pulls to the place where it triggered, so there the beam does not follow my view.
-    if setUntil > now then return setUntil, true end
+    if preview > now then return preview, false, "look" end
+    if IsUnitGrouped("player") and not DK.IsLeader() then keyUntil, burst, auto.ends = 0, nil, 0 return nil end
     local sv = DK.sv
+    if keyUntil > now then return keyUntil, keyFixed and not keyDownAt, sv.aimPlaceKey end
+    -- A set pulls to the place where it triggered and a skill lands where it was cast, so there the
+    -- beam does not follow my view.
+    if auto.ends > now then return auto.ends, true, auto.place end
     local c = DK.GetCombo()
-    if c and c.called and not c.follow and not c.practice then burst = c.impact end
-    if not burst or not sv.aimOn then return nil end
+    if c and c.called and not c.follow and not c.practice then burst, burstLine = c.impact, c.line or 1 end
+    local on = sv.aimOn
+    if burstLine == 2 then on = sv.aimOn2 end
+    if not burst or not on then return nil end
     local ends = burst + sv.aimAfter * 1000
     if now > ends then burst = nil return nil end
     -- 0: from the call on. Otherwise only in the last seconds before the hit.
     if sv.aimBefore > 0 and now < burst - sv.aimBefore * 1000 then return nil end
-    return ends
+    return ends, false, sv.aimPlaceBurst
 end
 
 local function CanSend()
@@ -184,9 +259,16 @@ local function ShareOptions(now)
     end
     -- Not while a beam is on or about to be told: this message would take it away.
     if mine or queued or preview > now or not CanSend() then optQueued = nil return end
-    local code = 1 + (DK.sv.aimRing and 1 or 0) + 2 * floor(DK.sv.aimRadius * 2 + 0.5)
+    local sv = DK.sv
+    local ring = 1 + (sv.aimRing and 1 or 0) + 2 * floor(sv.aimRadius * 2 + 0.5)
+    local x = sv.stackColorIn and Color15(sv.stackColorIn) * 25 or 0
+    local z = sv.stackColorOut and Color15(sv.stackColorOut) * 25 or 0
+    local y = 25 * ((sv.stackColorIn and 1 or 0) + (sv.stackColorOut and 2 or 0))
+    local width = 2 + (sv.aimThrough and 0 or 1) + (sv.aimPulse and 0 or 2) + (sv.aimCore and 0 or 4)
+    local height = 2 + floor((100 - sv.aimAlpha) / 5 + 0.5)
+    local code = ring .. ":" .. x .. ":" .. y .. ":" .. z .. ":" .. width .. ":" .. height
     if code == optSent then return end
-    if protocol:Send({ x = 0, y = 0, z = 0, left = 0, color = code, width = 2, height = 2 }) then
+    if protocol:Send({ x = x, y = y, z = z, left = 0, color = ring, width = width, height = height }) then
         optQueued = optQueued or { since = now }
         optQueued.code = code
     end
@@ -198,7 +280,13 @@ local function OnAim(tag, data)
     if data.left <= 0 then
         if data.color >= 1 then
             local v = data.color - 1
-            opts[name] = { ring = v % 2 == 1, radius = max(1, floor(v / 2) / 2) }
+            local function Rgb(n) n = floor(n / 25 + 0.5) return { floor(n / 1024) / 31, floor(n / 32) % 32 / 31, n % 32 / 31 } end
+            local set = floor((data.y or 0) / 25 + 0.5)
+            local flags = max(0, (data.width or 2) - 2)
+            opts[name] = { ring = v % 2 == 1, radius = max(1, floor(v / 2) / 2),
+                           stackIn = set % 2 == 1 and Rgb(data.x) or nil, stackOut = set >= 2 and Rgb(data.z) or nil,
+                           through = flags % 2 == 0, pulse = floor(flags / 2) % 2 == 0, core = floor(flags / 4) % 2 == 0,
+                           alpha = max(20, 100 - 5 * max(0, (data.height or 2) - 2)) }
         else
             told[name] = nil
         end
@@ -212,6 +300,12 @@ local function OnAim(tag, data)
     }
 end
 DK.OnAimData = OnAim
+
+-- The colors a leader chose for the stack ring (inside, outside); nil for each that is not set.
+function DK.StackColors(name)
+    local o = opts[name]
+    if o then return o.stackIn, o.stackOut end
+end
 
 local function Hide()
     if not shown then return end
@@ -244,7 +338,8 @@ local function GroundY(x, z, y, reach)
 end
 
 -- at: { x, y, z } in the world. The beam glides to a new place instead of jumping.
-local function Draw(now, at, color, width, height, withRing, radius)
+-- look: { through, pulse, core, alpha }, or nil for a beam as 2.25.0 drew it.
+local function Draw(now, at, color, width, height, withRing, radius, look)
     local step = min(1, max(0, now - drawnAt) / 120)
     drawnAt = now
     local ground = GroundY(at.x, at.z, at.y, max(800, radius * 150))
@@ -255,14 +350,20 @@ local function Draw(now, at, color, width, height, withRing, radius)
     local x, y, z = WorldPositionToGuiRender3DPosition(shown.x, shown.y, shown.z)
     local heading = GetPlayerCameraHeading()
     if heading > math.pi then heading = heading - 2 * math.pi end
+    local through = not look or look.through
+    -- Seen through everything, it starts at the floor (as high as the floor is taken to be). Hidden
+    -- by the ground and by walls, it reaches far down and the ground cuts it off exactly at the floor.
+    local deep = through and 0 or DEEP
     -- It pulses, so that it is found at once.
-    local pulse = 0.75 + 0.25 * math.sin(now / 130)
+    local pulse = (not look or look.pulse) and 0.75 + 0.25 * math.sin(now / 130) or 1
+    pulse = pulse * (look and look.alpha or 100) / 100
     for n, t in ipairs({ beam, core }) do
-        t:Set3DLocalDimensions(n == 1 and width or width * 0.3, height + DEEP)
-        t:Set3DRenderSpaceOrigin(x, y + (height - DEEP) / 2, z)
+        t:Set3DLocalDimensions(n == 1 and width or width * 0.3, height + deep)
+        t:Set3DRenderSpaceOrigin(x, y + (height - deep) / 2, z)
         t:Set3DRenderSpaceOrientation(0, heading, 0)
+        t:Set3DRenderSpaceUsesDepthBuffer(not through)
         if n == 1 then t:SetColor(color[1], color[2], color[3], pulse) else t:SetColor(1, 1, 1, 0.55 * pulse) end
-        t:SetHidden(false)
+        t:SetHidden(n == 2 and look ~= nil and not look.core)
     end
     local size = radius * 2
     for n, t in ipairs(ring) do
@@ -316,11 +417,16 @@ end
 
 function DK.UpdateAim(now)
     local sv = DK.sv
-    local ends, fixed
-    if not DK.moving then ends, fixed = Wanted(now) end
+    local ends, fixed, place
+    if not DK.moving then ends, fixed, place = Wanted(now) end
     if ends then
+        if place == "me" then
+            -- On me: it stands where I stand and moves with me.
+            local _, x, y, z = GetUnitRawWorldPosition("player")
+            mine = mine or {}
+            mine.x, mine.y, mine.z = x, y, z
         -- While the key is held the beam is being aimed: it follows my view whatever is set.
-        if not mine or keyDownAt or (sv.aimFollow and not fixed) then
+        elseif not mine or keyDownAt or (sv.aimFollow and not fixed) then
             local x, y, z = AimPoint()
             mine = mine or {}
             mine.x, mine.y, mine.z = x, y, z
@@ -332,7 +438,8 @@ function DK.UpdateAim(now)
     ShareOptions(now)
 
     if mine then
-        Draw(now, mine, sv.aimColor, sv.aimWidth, sv.aimHeight, sv.aimRing, sv.aimRadius)
+        Draw(now, mine, sv.aimColor, sv.aimWidth, sv.aimHeight, sv.aimRing, sv.aimRadius,
+            { through = sv.aimThrough, pulse = sv.aimPulse, core = sv.aimCore, alpha = sv.aimAlpha })
         return
     end
     -- As a member: the beam of my burst leader.
@@ -345,7 +452,7 @@ function DK.UpdateAim(now)
         -- I stand inside the ring: for me the beam and the ring are green, I am in the target.
         local _, mx, _, mz = GetUnitRawWorldPosition("player")
         local inside = (mx - t.x) ^ 2 + (mz - t.z) ^ 2 <= (radius * 100) ^ 2
-        Draw(now, t, inside and DK.color.good or t.color, t.width, t.height, not o or o.ring, radius)
+        Draw(now, t, inside and DK.color.good or t.color, t.width, t.height, not o or o.ring, radius, o)
     else
         Hide()
     end

@@ -797,7 +797,7 @@ function DK.CrewTiming(name, line)
     if not theirs then return nil end
     if not mine then return theirs.impact end
     -- The call waits for the longest combo I know of; the message can need about 1.1 s.
-    local notice = DK.sv.leadIn + DK.LongestCombo(line) - 1100
+    local notice = DK.LeadIn(line) + DK.LongestCombo(line) - 1100
     return theirs.impact, notice
 end
 

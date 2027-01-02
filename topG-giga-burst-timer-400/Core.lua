@@ -7,7 +7,7 @@
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
 -- build is the AddOnVersion of the manifest: the number the group compares to tell who has a newer version.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.24.0", build = 2240,
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.27.0", build = 2270,
     url = "https://github.com/reneboehmer1909/topG-giga-burst-timer-400/releases/latest" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
@@ -115,6 +115,7 @@ DK.defaults = {
     -- group
     joinCalls = true,
     leadIn = 2500,        -- call key: time to get ready before the longest combo of the group has to start
+    -- leadIn2: the same for the second call key; until it is set it is what leadIn is (DK.LeadIn)
     beacon = true,
     crewAccept = true,    -- the burst leader may send me a setup
     crew = {},            -- as leader: @name -> planned setup
@@ -141,6 +142,8 @@ DK.defaults = {
     stackOn = false,      -- as burst leader: a ring around me for the whole group
     stackRadius = 8,      -- its radius in metres
     stackSee = true,      -- show me the burst leader's stack ring
+    -- stackColorIn, stackColorOut: { r, g, b } as burst leader, for everyone; nil = the viewer's own colors
+    beaconThrough = true, -- the beam over the leader is seen through hills and walls
     synShow = true,       -- the synergies that are on cooldown, for me and the group
     aimOn = true,         -- as burst leader: a beam where I look when I call a burst, for the whole group
     aimBefore = 0,        -- it appears this many seconds before the hit; 0 = with the call
@@ -151,10 +154,19 @@ DK.defaults = {
     aimRange = 28,        -- the farthest it stands from me, metres
     aimColor = { 1, 0.1, 0.1 },
     aimRing = true,       -- the ring on the ground at the foot of the beam
+    aimThrough = true,    -- the beam is seen through hills and walls; off: the ground and walls hide it
+    aimPulse = true,      -- it pulses
+    aimCore = true,       -- it has a bright middle
+    aimAlpha = 100,       -- how opaque it is, in percent
     aimRadius = 5,        -- its radius in metres: who stands inside is in the target
     aimSee = true,        -- show me the burst leader's aim beam
     aimDC = true,         -- as burst leader: the beam also when my Dark Convergence set triggers
+    aimAgony = false,     -- and when my Rush of Agony set triggers (every 8 s, so off at first)
     aimDCSecs = 4,        -- for this many seconds
+    aimOn2 = true,        -- the beam when I call burst 2 (aimOn is burst 1)
+    aimSkills = {},       -- skill name -> true: using it puts the beam up
+    aimSkillSecs = 0,     -- for this many seconds; 0 = as long as the skill lasts
+    aimPlaceBurst = "look", aimPlaceSet = "look", aimPlaceSkill = "look", aimPlaceKey = "look",   -- "look" or "me"
     callText1 = "",       -- as burst leader: the big text my group gets for burst 1 and 2 ("" = the standard text)
     callText2 = "",       -- the colors are callColor1 and callColor2, { r, g, b }, nil = the standard color
     ultBar = "auto",      -- auto | front | back: the ultimate the group sees
@@ -1546,6 +1558,13 @@ local function OnActivated()
         greeted = true
         zo_callLater(Greet, 4000)
     end
+end
+
+-- The time everyone gets to get ready after a call, for burst 1 or 2. Burst 2 starts out with the
+-- time of burst 1.
+function DK.LeadIn(line)
+    if line == 2 then return DK.sv.leadIn2 or DK.sv.leadIn end
+    return DK.sv.leadIn
 end
 
 -- Up to 2.20.0 one number said how long an area frame stays, with 0 for "as long as the skill lasts".

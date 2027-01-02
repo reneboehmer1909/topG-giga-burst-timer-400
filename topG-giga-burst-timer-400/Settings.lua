@@ -135,6 +135,22 @@ function DK.BuildSettings()
         Slider("+/- text disappears after (ms)", "The small text at the screen edge that shows how early (-) or late (+) each press was.", "textMs", 500, 6000, 250),
     } }
 
+    -- As burst leader: the colors of the stack ring for everyone. The standard is not stored, so that
+    -- everyone keeps the colors of their own Colors menu.
+    local function StackColor(name, key, group, tip)
+        local base = DK.BaseColor(group)
+        return { type = "colorpicker", name = name, tooltip = tip, default = base,
+                 getFunc = function()
+                     local c = sv[key]
+                     if c then return c[1], c[2], c[3] end
+                     return DK.GetColor(group)
+                 end,
+                 setFunc = function(r, g, b)
+                     if not (r and g and b) then return end
+                     if math.abs(r - base.r) < 0.01 and math.abs(g - base.g) < 0.01 and math.abs(b - base.b) < 0.01 then sv[key] = nil
+                     else sv[key] = { r, g, b } end
+                 end }
+    end
     -- As burst leader: the big text my group gets when I call burst 1 or 2, and its color.
     local function CallText(n)
         return { type = "editbox", name = "Burst " .. n .. ": text for the group", isMultiline = false, maxChars = 24,
@@ -171,18 +187,28 @@ function DK.BuildSettings()
             tooltip = "Who starts the burst. Without a choice it is the group crown. Choosing yourself tells your whole group.",
             getFunc = DK.LeaderChoice, setFunc = function(v) DK.SetLeader(v) end }, DK.LeaderChoices),
         Check("Beam over the leader", "A tall beam in the world on the burst leader's position, as in RdK Group Tool, and a small arrow above their head. "
-            .. "Not shown for yourself. Without a chosen leader it only shows in PvP zones. Its color is under Colors.", "beacon"),
+            .. "It shows wherever you are in a group with a burst leader (the crown, or whoever took the lead). Not shown for yourself: "
+            .. "\"Test\" puts it over your own head for a moment so you can see it. Its color is under Colors.", "beacon"),
+        Check("Leader beam is seen through hills and walls", "On: the beam over the leader is always visible. Off: hills, walls and buildings hide it, as in RdK Group Tool.", "beaconThrough"),
         { type = "checkbox", name = "Stack ring around me for everyone", tooltip = "As burst leader: a ring on the ground around you that everyone in your group sees. "
             .. "It shows how close they have to stay to you, for heals and everything else that only reaches so far. "
             .. "For each player the ring is green while they are inside and gold when they are too far away. Also: /topg stack, or the key under Controls > Keybindings.",
           default = def.stackOn, getFunc = function() return sv.stackOn end, setFunc = function(v) if v ~= sv.stackOn then DK.ToggleStack() end end },
         Slider("Radius of the stack ring", "In metres. How close to you everyone should stay.", "stackRadius", 3, 20, 1),
+        StackColor("Stack ring: color inside", "stackColorIn", "good", "The color of the stack ring for a player who is inside it, for everyone in your group. "
+            .. "Standard: each player's own color \"Good\" (green). Right-click for the standard."),
+        StackColor("Stack ring: color outside", "stackColorOut", "warn", "The color of the stack ring for a player who is too far away, for everyone in your group. "
+            .. "Standard: each player's own color \"Attention\" (gold). Right-click for the standard."),
         Check("Show me the leader's stack ring", "The ring on the ground around the burst leader, if the leader has switched it on.", "stackSee"),
         Check("Join the leader's bursts", "The big ATTENTION - GROUP BURST and flashing keys when the leader calls.", "joinCalls"),
         { type = "description", text = "As leader you call a group burst with the call key only: set it under Controls > Keybindings > " .. DK.addon
             .. " (or type /topg call). Your own skills never call the group, so you can use them freely." },
-        Slider("Call key: time to get ready (ms)", "When you press the call key, everyone gets this long to get ready. Then the longest combo of your group starts "
+        Slider("Burst 1: time to get ready (ms)", "When you press the first call key, everyone gets this long to get ready. Then the longest combo of your group starts "
             .. "(of the plans you loaded or made in the combo planner), players with a shorter combo start later, and all hits land together.", "leadIn", 1500, 6000, 250),
+        { type = "slider", name = "Burst 2: time to get ready (ms)", min = 1500, max = 6000, step = 250, default = def.leadIn,
+          tooltip = "The same for the second call key: how long everyone gets to get ready before the longest combo of burst 2 starts. "
+              .. "A short time for a quick burst, a long one for a burst everyone has to set up for.",
+          getFunc = function() return DK.LeadIn(2) end, setFunc = function(v) sv.leadIn2 = v end },
         { type = "description", text = "Two bursts: every setup has a second burst line-up, for example a short and a long burst. "
             .. "In the combo planner the buttons \"Burst 1\" and \"Burst 2\" switch between them; burst 2 can start as a copy of burst 1 and then gets its own skills, order and times, "
             .. "for you and for every crew member. Burst 2 has its own call key under Controls > Keybindings (or type /topg call 2). "
@@ -242,34 +268,71 @@ function DK.BuildSettings()
     -- One switch for each skill on my bars that has an area. The bars change, so the rows are filled
     -- in when the menu is shown: row 1 is the first such skill, and so on.
     -- The beam where the burst leader looks
+    local function Place(key, what)
+        return { type = "dropdown", name = "Where it stands: " .. what, choices = { "Where I look", "On me" }, choicesValues = { "look", "me" },
+                 tooltip = "\"Where I look\": on the ground where your crosshair points. \"On me\": on you, and it moves with you - a mark to stack on.",
+                 default = def[key], getFunc = function() return sv[key] end, setFunc = function(v) sv[key] = v end }
+    end
     local aimMenu = {
-        { type = "description", text = "As burst leader: a tall beam stands on the ground where you look, and everyone in your group sees it there. "
-            .. "It shows where the burst goes. Below you set when it shows during a burst you call, and what it looks like for everyone. "
-            .. "It can also appear by itself when your Dark Convergence set triggers. With the key \"Aim beam\" under Controls > Keybindings (or /topg aim) you switch it on and off at any time: "
-            .. "a tap switches it, and if you hold the key the beam follows your view and is put down where you look when you let go. "
-            .. "The place is where your crosshair meets the ground, taking the ground to be as high as your feet: exact on flat ground, an estimate on a slope. "
-            .. "\"Test\" shows the beam for a moment, only for you." },
-        Check("Beam where I look when I call a burst", "Every burst you call with a call key puts the beam where you look, for the whole group.", "aimOn"),
-        Slider("Appears before the hit (s), 0 = with the call", "0: the beam is there from the call on. Otherwise it only appears this many seconds before the burst lands.", "aimBefore", 0, 10, 0.5),
-        Slider("Stays after the hit (s)", "How long the beam stays after the burst has landed.", "aimAfter", 0, 10, 0.5),
-        Check("The beam follows where I look", "On: while the beam is shown it moves with your crosshair, and your group sees it move. "
-            .. "Off: it stays where you looked when it appeared.", "aimFollow"),
-        Check("Also when my Dark Convergence triggers", "If you wear the set Dark Convergence: every time it triggers, the beam appears where you look in that moment "
-            .. "and stays there, so your group sees where the pull happens. The addon cannot know the exact place of the pull, only where you look.", "aimDC"),
-        Slider("Stays after Dark Convergence (s)", "How long the beam stays when your Dark Convergence has triggered.", "aimDCSecs", 1, 10, 0.5),
+        { type = "description", text = "As burst leader: a tall beam stands on the ground where you look, or on you, and everyone in your group sees it there. "
+            .. "It shows where the burst goes. Below you choose what it looks like for everyone and what makes it appear: a burst you call, one of your sets, "
+            .. "skills you pick, and a key. The place where you look is where your crosshair meets the ground, taking the ground to be as high as your feet: "
+            .. "exact on flat ground, an estimate on a slope. \"Test\" shows the beam for a moment, only for you." },
+        Check("Show me the leader's aim beam", "The beam your burst leader puts up. Switch it off if you do not want to see it.", "aimSee"),
+
+        { type = "description", title = "What it looks like", text = "These apply to everyone who sees your beam." },
         Slider("Width (m)", "How wide the beam is, for everyone.", "aimWidth", 0.5, 5, 0.25),
         Slider("Height (m)", "How tall the beam is, for everyone.", "aimHeight", 10, 100, 5),
-        Slider("Farthest distance (m)", "The beam never stands farther from you than this, also when you look at the horizon.", "aimRange", 5, 60, 1),
         { type = "colorpicker", name = "Color of the beam", tooltip = "The color of the beam, for everyone. Standard: red.", default = { r = 1, g = 0.1, b = 0.1, a = 1 },
           getFunc = function() return sv.aimColor[1], sv.aimColor[2], sv.aimColor[3] end,
           setFunc = function(r, g, b) if r and g and b then sv.aimColor = { r, g, b } end end },
+        Check("Seen through hills and walls", "On: the beam is always visible and starts at the floor, as high as the addon takes the floor to be "
+            .. "(the height of whoever stands nearest; the game does not tell an addon how high the ground is), so on uneven ground it can start a little above or below it. "
+            .. "Off: the ground and walls hide the beam like any object in the world. It then stands exactly on the floor everywhere, but a hill or a wall in front of it hides it.", "aimThrough"),
+        Slider("Opacity (%)", "How solid the beam is. Lower values let the world shine through it.", "aimAlpha", 20, 100, 5),
+        Check("The beam pulses", "On: it pulses, so that it is found at once. Off: it stands still.", "aimPulse"),
+        Check("Bright middle", "A white line in the middle of the beam.", "aimCore"),
         Check("Ring on the ground around the beam", "The ring at the foot of the beam, in the beam's color. Switch it off to show the beam alone, for you and for everyone in your group. "
             .. "Members who still have version 2.23.0 always see the ring.", "aimRing"),
         Slider("Radius of the ring (m)", "How wide the target is. A member who stands inside the ring sees the beam and the ring in green: they are in the target. "
             .. "The ring lies at the height of whoever stands nearest to the place (the game does not tell an addon how high the ground is); "
             .. "where nobody stands it lies at the height you stood at.", "aimRadius", 1, 20, 0.5),
-        Check("Show me the leader's aim beam", "The beam your burst leader puts where they look. Switch it off if you do not want to see it.", "aimSee"),
+        Slider("Farthest distance (m)", "The beam never stands farther from you than this, also when you look at the horizon.", "aimRange", 5, 60, 1),
+
+        { type = "description", title = "When I call a burst", text = "Each of your two bursts has its own switch." },
+        Check("When I call burst 1", "A burst you call with the first call key puts the beam up, for the whole group.", "aimOn"),
+        Check("When I call burst 2", "A burst you call with the second call key puts the beam up, for the whole group.", "aimOn2"),
+        Slider("Appears before the hit (s), 0 = with the call", "0: the beam is there from the call on. Otherwise it only appears this many seconds before the burst lands.", "aimBefore", 0, 10, 0.5),
+        Slider("Stays after the hit (s)", "How long the beam stays after the burst has landed.", "aimAfter", 0, 10, 0.5),
+        Check("The beam follows where I look", "On: while the beam of a burst or of the key is shown it moves with your crosshair, and your group sees it move. "
+            .. "Off: it stays where you looked when it appeared.", "aimFollow"),
+        Place("aimPlaceBurst", "bursts"),
+
+        { type = "description", title = "When one of my sets triggers", text = "If you wear the set: every time it triggers, the beam appears and stays at that place, "
+            .. "so your group sees where the pull happens. The addon cannot know the exact place of the pull, only where you look or stand." },
+        Check("When my Dark Convergence triggers", "Dark Convergence can trigger every 25 seconds.", "aimDC"),
+        Check("When my Rush of Agony triggers", "Rush of Agony can trigger every 8 seconds, so the beam is there often. Off at first.", "aimAgony"),
+        Slider("Stays after a set triggers (s)", "How long the beam stays when one of these sets has triggered.", "aimDCSecs", 1, 10, 0.5),
+        Place("aimPlaceSet", "sets"),
+
+        { type = "description", title = "When I use a skill", text = "Below are the skills on your two bars (the list follows your bars). Switch on the ones that should put the beam up, "
+            .. "for example your ultimate or the skill you open a fight with. It appears in the moment you use the skill and stays at that place." },
+        Slider("Stays after a skill (s), 0 = as long as it lasts", "0: as long as the skill lasts by its text (30 seconds at most; a skill without a duration gets 3 seconds). "
+            .. "Otherwise this many seconds.", "aimSkillSecs", 0, 30, 0.5),
+        Place("aimPlaceSkill", "skills"),
     }
+    for i = 1, 12 do
+        local function Skill() return DK.AimSkills()[i] end
+        aimMenu[#aimMenu + 1] = { type = "checkbox", default = false,
+            name = function() local s = Skill() return s and s.label or "-" end,
+            tooltip = "Using this skill puts the beam up, for everyone in your group.",
+            disabled = function() return Skill() == nil end,
+            getFunc = function() local s = Skill() return s ~= nil and sv.aimSkills[s.name] == true end,
+            setFunc = function(v) local s = Skill() if s then sv.aimSkills[s.name] = v and true or nil end end }
+    end
+    aimMenu[#aimMenu + 1] = { type = "description", title = "With the key", text = "The key \"Aim beam\" under Controls > Keybindings (or /topg aim) switches the beam at any time: "
+        .. "a tap switches it on or off, and if you hold the key the beam follows your view and is put down where you look when you let go. It stays for half a minute at most." }
+    aimMenu[#aimMenu + 1] = Place("aimPlaceKey", "the key")
 
     local areaMenu = {
         { type = "description", text = "A green frame on the ground around the area of your own skills. Below are the skills on your two bars that have an area (the list follows your bars; a skill you switched on stays in it when you take it off the bars): "

@@ -323,7 +323,7 @@ function DK.CallBurst(line)
         plan = DK.Plan()
     end
     if not plan then DK.Msg("Your setup has no burst skills on your bars.") return end
-    local impact = Now() + DK.sv.leadIn + DK.LongestCombo(line)
+    local impact = Now() + DK.LeadIn(line) + DK.LongestCombo(line)
     local first = DK.StartCalled(impact, false, line)
     local combo = DK.GetCombo()
     combo.called = true
@@ -459,13 +459,13 @@ end
 
 local function UpdateBeacon(now)
     local tag = DK.sv.beacon and DK.LeaderTag()
-    -- Without a chosen leader the crown only gets a beam where group bursts happen.
-    if tag and not leaderName and not (IsPlayerInAvAWorld() or IsActiveWorldBattleground()) then tag = nil end
     local show = tag and not AreUnitsEqual(tag, "player") and IsUnitOnline(tag)
         and GetUnitZoneIndex(tag) == GetUnitZoneIndex("player") and IsGroupMemberInSameInstanceAsPlayer(tag)
+    -- /topg test: over my own head for a moment, to see what it looks like.
+    if not show and DK.sv.beacon and DK.testUntil and now < DK.testUntil then tag, show = "player", true end
     local x, y, z
     if show then
-        _, x, y, z = GetUnitWorldPosition(tag)
+        _, x, y, z = GetUnitRawWorldPosition(tag)
         if x == 0 and z == 0 then show = false end
     end
     beam:SetHidden(not show)
@@ -473,14 +473,18 @@ local function UpdateBeacon(now)
     if not show then return end
 
     local c = DK.color.beam
+    -- Seen through hills and walls like the aim beam, or hidden behind them like RdK's.
+    beam:Set3DRenderSpaceUsesDepthBuffer(not DK.sv.beaconThrough)
     local heading = GetPlayerCameraHeading()
     if heading > math.pi then heading = heading - 2 * math.pi end
-    -- The beam: on the leader's position, half of it under the ground, like RdK's.
+    -- The beam: on the leader's position. Hidden by the ground it has half of itself under it, like
+    -- RdK's; seen through everything it stands on the leader's feet, so that it does not show below the floor.
     beam:SetColor(c[1], c[2], c[3], 0.75)
-    beam:Set3DRenderSpaceOrigin(WorldPositionToGuiRender3DPosition(x, y, z))
+    local bx, by, bz = WorldPositionToGuiRender3DPosition(x, y, z)
+    beam:Set3DRenderSpaceOrigin(bx, by + (DK.sv.beaconThrough and BEAM_H / 2 or 0), bz)
     beam:Set3DRenderSpaceOrientation(0, heading, 0)
     -- The arrow grows with distance so it stays readable across a battlefield, and bobs a little.
-    local _, px, _, pz = GetUnitWorldPosition("player")
+    local _, px, _, pz = GetUnitRawWorldPosition("player")
     local meters = math.sqrt((x - px) ^ 2 + (z - pz) ^ 2) / 100
     local size = max(1.6, meters * 0.06)
     local tip = HEAD_CM + 15 * math.sin(now / 200)
