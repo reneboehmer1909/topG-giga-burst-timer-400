@@ -56,7 +56,8 @@ local preview               -- /topg test: samples until this time
 local rows = {}
 local drawnAt, drawn = -1e9, false
 
-local function Short(name) return (name:gsub("^@", "")) end
+local Short = DK.Nick
+local Hide, Text, Color = DK.Hide, DK.Text, DK.Color
 local function Clean(name) return name and name ~= "" and zo_strlower(zo_strformat("<<1>>", name)) or "" end
 
 -- The game offers a synergy with a prompt that has the name of the synergy and an icon. Every one it
@@ -136,35 +137,52 @@ function DK.BuildSynergy()
     EM:AddFilterForEvent(DK.name .. "Synergy", EVENT_COMBAT_EVENT, REGISTER_FILTER_SOURCE_COMBAT_UNIT_TYPE, COMBAT_UNIT_TYPE_PLAYER)
 end
 
+local order, sortList = {}, nil
+local function ByReady(a, b)
+    if sortList[a] ~= sortList[b] then return sortList[a] < sortList[b] end
+    return a < b
+end
+
 local function Draw(now)
     local n = 0
+    -- A member whose synergies are all ready again needs no row and no look at all.
+    for name, list in pairs(team) do
+        for index, ready in pairs(list) do
+            if ready <= now then list[index] = nil end
+        end
+        if next(list) == nil then team[name] = nil end
+    end
     -- list: synergy number -> when it is ready again
     local function Add(name, list)
-        local order = {}
+        if next(list) == nil then return end
+        for i = #order, 1, -1 do order[i] = nil end
         for index, ready in pairs(list) do
             if ready > now then order[#order + 1] = index else list[index] = nil end
         end
         if #order == 0 or n >= ROWS then return end
         -- The one that is ready first stands first.
-        table.sort(order, function(a, b) if list[a] ~= list[b] then return list[a] < list[b] end return a < b end)
+        if #order > 1 then
+            sortList = list
+            table.sort(order, ByReady)
+        end
         n = n + 1
         local r = rows[n]
-        r.name:SetText(name)
-        r.name:SetColor(GOLD[1], GOLD[2], GOLD[3], 1)
+        Text(r.name, name)
+        Color(r.name, GOLD[1], GOLD[2], GOLD[3], 1)
         for c, cell in ipairs(r.cells) do
             local index = order[c]
-            cell.icon:SetHidden(index == nil)
-            cell.text:SetHidden(index == nil)
+            Hide(cell.icon, index == nil)
+            Hide(cell.text, index == nil)
             if index then
                 if cell.index ~= index then
                     cell.index = index
                     cell.icon:SetTexture(DK.SynergyIcon(index))
                 end
-                cell.text:SetText(string.format("%.0f", (list[index] - now) / 1000))
-                cell.text:SetColor(GOLD[1], GOLD[2], GOLD[3], 1)
+                Text(cell.text, string.format("%.0f", (list[index] - now) / 1000))
+                Color(cell.text, GOLD[1], GOLD[2], GOLD[3], 1)
             end
         end
-        r.row:SetHidden(false)
+        Hide(r.row, false)
     end
     if DK.sv.synShow and not DK.moving then
         if preview then
@@ -181,7 +199,7 @@ local function Draw(now)
             end
         end
     end
-    for i = n + 1, ROWS do rows[i].row:SetHidden(true) end
+    for i = n + 1, ROWS do Hide(rows[i].row, true) end
     return n > 0
 end
 
@@ -194,7 +212,7 @@ function DK.UpdateSynergy(now)
     if preview and now > preview then preview, drawnAt = nil, -1e9 end
     if now - drawnAt < 250 then return end
     drawnAt = now
-    if not IsUnitGrouped("player") and next(team) then team = {} end
+    if not DK.grouped and next(team) then team = {} end
     if DK.sv.synShow and (preview or next(mine) or next(team)) or drawn then
         drawn = Draw(now)
     end

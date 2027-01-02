@@ -168,14 +168,16 @@ end
 
 -- The game reports the field's effect on me when I walk in, and its end when I walk out.
 function DK.OnNegateEffect(_, change, slot, effectName, _, _, _, _, _, _, _, _, _, _, _, abilityId)
-    if not IsNegate(abilityId, effectName) then return end
+    if not DK.sv.negateWarn or not IsNegate(abilityId, effectName) then return end
     if change == EFFECT_RESULT_FADED then negSlots[slot] = nil
     else negSlots[slot] = GetGameTimeMilliseconds() end
 end
 
 -- scan: also look through my buffs, so that a report that never came changes nothing.
 local function UpdateNegate(now, scan)
-    if scan then
+    if not DK.sv.negateWarn then
+        if next(negSlots) ~= nil then negSlots = {} end     -- what was seen before it was switched off is old
+    elseif scan then
         for slot, at in pairs(negSlots) do
             if now - at > NEGATE_MAX then negSlots[slot] = nil end
         end
@@ -317,6 +319,8 @@ DK.OnKillData = OnKillData
 -- In the game this only gets "effect gained" that is no error: the filters below see to it.
 function DK.OnAgonyEvent(_, result, isError, abilityName, _, _, sourceName, sourceType, targetName, targetType, _, _, _, _, _, _, abilityId)
     if result ~= ACTION_RESULT_EFFECT_GAINED or isError then return end
+    -- Seen before and neither a pull nor Streak: that is nearly every event.
+    if trigger[abilityId] == false and streak[abilityId] == false and not DK.checking then return end
     if IsStreak(abilityId, abilityName) then StreakEvent(sourceName, sourceType, targetName, targetType) end
     local what = Trigger(abilityId, abilityName)
     if DK.checking and sourceName and sourceName ~= "" and Clean(sourceName) ~= Clean(GetUnitName("player")) then

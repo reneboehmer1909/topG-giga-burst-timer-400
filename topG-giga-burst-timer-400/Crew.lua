@@ -871,9 +871,10 @@ end
 function DK.UpdateCrew(now, busy)
     local step = lastNow and now - lastNow or 0
     lastNow = now
-    if not protocol or IsUnitInCombat("player") then return end
+    if not (queue[1] or inFlight or pending or replyDue or next(jobs)) then return end      -- nothing is going on
+    if not protocol or DK.fighting then return end
     clock = clock + step
-    if not IsUnitGrouped("player") then
+    if not DK.grouped then
         if #queue > 0 or next(jobs) then queue, jobs, inFlight = {}, {}, nil end
         replyDue = nil
     end

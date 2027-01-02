@@ -98,23 +98,27 @@ local drawnAt = -1e9
 local barsShown = 0
 DK.team = team
 
-local function Short(name) return (name:gsub("^@", "")) end
+local Short = DK.Nick
+local Hide, Text, Size, Color, Fill = DK.Hide, DK.Text, DK.Size, DK.Color, DK.Fill
 
 ---------------------------------------------------------------------------
 -- My ultimate
 ---------------------------------------------------------------------------
+local function UltIn(list)
+    for _, e in ipairs(list) do
+        local l = e.name ~= "" and DK.Loc(e.name)
+        if l and l.slot == ULT_SLOT then return l.cat end
+    end
+end
+
 local function UltBar()
     local choice = DK.sv.ultBar
     if choice == "front" then return HOTBAR_CATEGORY_PRIMARY end
     if choice == "back" then return HOTBAR_CATEGORY_BACKUP end
     -- Automatic: the ultimate of my setup, otherwise the front bar.
     local set = DK.Setup()
-    for _, list in ipairs({ set.steps, set.buffs }) do
-        for _, e in ipairs(list) do
-            local l = e.name ~= "" and DK.Loc(e.name)
-            if l and l.slot == ULT_SLOT then return l.cat end
-        end
-    end
+    local cat = UltIn(set.steps) or UltIn(set.buffs)
+    if cat then return cat end
     if (GetSlotBoundId(ULT_SLOT, HOTBAR_CATEGORY_PRIMARY) or 0) == 0 then return HOTBAR_CATEGORY_BACKUP end
     return HOTBAR_CATEGORY_PRIMARY
 end
@@ -134,10 +138,11 @@ end
 -- Sending
 ---------------------------------------------------------------------------
 -- One small message holds everything: my ultimate, how full it is, and the time until my combo lands.
+local out = {}      -- LibGroupBroadcast packs a message at once and does not keep the table
 local function Send(now, lands, id, pct)
     if not id then id, pct = MyUlt() end
-    local left = lands and max(10, lands - now - GetLatency()) or 0
-    if protocol:Send({ ult = id, pct = pct, left = left }) then
+    out.ult, out.pct, out.left = id, pct, lands and max(10, lands - now - GetLatency()) or 0
+    if protocol:Send(out) then
         queued = queued or { since = now }
         queued.ult, queued.pct, queued.lands = id, pct, lands
     else
@@ -148,14 +153,14 @@ end
 -- My status is waiting to go out. Long messages let it go first, so that both fit.
 function DK.TeamQueued() return queued ~= nil end
 
-local function UpdateSending(now, busy)
+local function UpdateSending(now, busy, grouped)
     if not protocol then return end
     if queued and (DK.sentNow or now - queued.since > 5000) then
         sent.ult, sent.pct, sent.lands, sent.at = queued.ult, queued.pct, queued.lands, now
         queued = nil
     end
     if sent.lands and now > sent.lands then sent.lands = nil end
-    if not DK.sv.teamShare or not IsUnitGrouped("player") or (protocol.IsEnabled and not protocol:IsEnabled()) then return end
+    if not DK.sv.teamShare or not grouped or (protocol.IsEnabled and not protocol:IsEnabled()) then return end
 
     local combo = DK.GetCombo()
     local real = combo and not combo.practice and DK.Landing() or nil
@@ -207,10 +212,7 @@ local function NewBox(parent, w, h)
     return b
 end
 
-local function Paint(box, c, alpha)
-    box:SetCenterColor(c[1], c[2], c[3], alpha)
-    box:SetEdgeColor(c[1], c[2], c[3], alpha)
-end
+local function Paint(box, c, alpha) Fill(box, c[1], c[2], c[3], alpha) end
 
 local function NewRow(win, i, height)
     local row = WM:CreateControl(nil, win, CT_CONTROL)
@@ -427,8 +429,9 @@ end
 
 -- Tells the group when I drank: how long until my next potion. Like the other small messages it is
 -- replaced every frame while it waits, so that the time is right when it really goes out.
-local function SharePotion(now)
-    local share = potProtocol and DK.sv.teamShare and IsUnitGrouped("player") and not (potProtocol.IsEnabled and not potProtocol:IsEnabled())
+local potOut = {}
+local function SharePotion(now, grouped)
+    local share = potProtocol and DK.sv.teamShare and grouped and not (potProtocol.IsEnabled and not potProtocol:IsEnabled())
     if potQueued and (not share or DK.sentNow or now - potQueued.since > 3000) then
         if share then potSent.readyAt = potQueued.readyAt end
         potQueued = nil
@@ -437,15 +440,20 @@ local function SharePotion(now)
     local ready = max(potMine.readyAt, now)
     -- News: I drank (the cooldown is longer than the group knows), or the group has not heard from me yet.
     if potQueued or potSent.readyAt == nil or ready > max(potSent.readyAt, now) + 1000 then
-        if potProtocol:Send({ left = max(0, ready - now - GetLatency()) }) then
+        potOut.left = max(0, ready - now - GetLatency())
+        -- The message that waits already says exactly this (the time goes out in tenths of a second).
+        local tenths = floor(potOut.left / 100 + 0.5)
+        -- Written again twice a second all the same: a broadcast the game refused is lost otherwise.
+        if potQueued and potQueued.tenths == tenths and now - potQueued.wrote < 500 and not DK.rewrite then return end
+        if potProtocol:Send(potOut) then
             potQueued = potQueued or { since = now }
-            potQueued.readyAt = ready
+            potQueued.readyAt, potQueued.tenths, potQueued.wrote = ready, tenths, now
         end
     end
 end
 
-local function ShareVersion()
-    if verTold or not verProtocol or not IsUnitGrouped("player") or IsUnitInCombat("player")
+local function ShareVersion(grouped)
+    if verTold or not verProtocol or not grouped or DK.fighting
         or (verProtocol.IsEnabled and not verProtocol:IsEnabled()) then return end
     if verProtocol:Send({ build = DK.build }) then verTold = true end
 end
@@ -483,19 +491,19 @@ local function DrawPots(now)
         -- An empty grey glass = this member's addon does not tell.
         local c = cd and GREEN or GREY
         local full = not cd and 0 or cd <= 0 and 1 or max(0, 1 - cd / max(1, total or POTION_CD))
-        r.name:SetText(name)
-        r.name:SetColor(c[1], c[2], c[3], 1)
-        r.icon:SetColor(c[1], c[2], c[3], cd and 1 or 0.5)
-        r.liquid:SetHidden(full <= 0)
+        Text(r.name, name)
+        Color(r.name, c[1], c[2], c[3], 1)
+        Color(r.icon, c[1], c[2], c[3], cd and 1 or 0.5)
+        Hide(r.liquid, full <= 0)
         if full > 0 then
             local top = LIQUID_BOTTOM - full * (LIQUID_BOTTOM - LIQUID_TOP)
-            r.liquid:SetDimensions(ULT_H - 2, (ULT_H - 2) * (1 - top))
+            Size(r.liquid, ULT_H - 2, (ULT_H - 2) * (1 - top))
             r.liquid:SetTextureCoords(0, 1, top, 1)
-            r.liquid:SetColor(c[1], c[2], c[3], 0.85)
+            Color(r.liquid, c[1], c[2], c[3], 0.85)
         end
-        r.cd:SetText(not cd and "" or cd <= 0 and "ready" or string.format("%.0f s", cd / 1000))
-        r.cd:SetColor(c[1], c[2], c[3], 1)
-        r.row:SetHidden(false)
+        Text(r.cd, not cd and "" or cd <= 0 and "ready" or string.format("%.0f s", cd / 1000))
+        Color(r.cd, c[1], c[2], c[3], 1)
+        Hide(r.row, false)
     end
     if DK.sv.potList and not DK.moving then
         if preview then
@@ -504,17 +512,17 @@ local function DrawPots(now)
             Add("Member 3", 0, 45000)
             Add("Member 4")
         else
-            for i = 1, DK.MemberCount() do
-                local tag = DK.MemberTag(i)
-                if tag and IsUnitOnline(tag) then
-                    local me = AreUnitsEqual(tag, "player")
-                    local m = me and potMine or potTeam[GetUnitDisplayName(tag)]
-                    Add(me and "You" or Short(GetUnitDisplayName(tag)), m and max(0, m.readyAt - now) or nil, m and m.total or nil)
+            local list, count = DK.Roster(now)
+            for i = 1, count do
+                local p = list[i]
+                if p.online then
+                    local m = p.me and potMine or potTeam[p.name]
+                    Add(p.me and "You" or p.short, m and max(0, m.readyAt - now) or nil, m and m.total or nil)
                 end
             end
         end
     end
-    for i = n + 1, ROWS do potRows[i].row:SetHidden(true) end
+    for i = n + 1, ROWS do Hide(potRows[i].row, true) end
 end
 
 ---------------------------------------------------------------------------
@@ -556,8 +564,10 @@ end
 
 -- Some crowd control never shows up as a buff: the game only reports that it hit me.
 function DK.OnCCEvent(_, result, isError, abilityName, _, _, _, _, _, _, hitValue, _, _, _, _, _, abilityId)
-    local now = GetGameTimeMilliseconds()
     if abilityId == BREAK_FREE then ccEvent = nil return end
+    -- Every hit and every heal on me comes through here: only these three kinds of news matter.
+    if not CC_RESULT[result] and result ~= ACTION_RESULT_EFFECT_GAINED_DURATION and result ~= ACTION_RESULT_EFFECT_FADED then return end
+    local now = GetGameTimeMilliseconds()
     -- An immunity that is not among my buffs (a potion, perhaps) is still reported with its length.
     if IsImmunity(abilityId, abilityName) then
         if result == ACTION_RESULT_EFFECT_GAINED_DURATION and hitValue and hitValue >= 300 and hitValue <= 60000 then
@@ -606,19 +616,27 @@ end
 
 -- "Time left" has to be right at the moment the message really goes out: while it waits in
 -- LibGroupBroadcast it is replaced every frame, like the burst call.
+local ccOut = {}
 local function SendCC(now)
     local s, ping = ccMine, GetLatency()
     local cc = s.kind and s.ccTo and max(100, s.ccTo - now - ping) or 0
     local imm = s.immTo and max(0, s.immTo - now - ping) or 0
-    if ccProtocol:Send({ kind = s.kind or 0, cc = cc, imm = imm }) then
+    -- The message that waits already says exactly this (the times go out in tenths of a second).
+    local c, i = floor(cc / 100 + 0.5), floor(imm / 100 + 0.5)
+    -- Written again twice a second all the same: a broadcast the game refused is lost otherwise.
+    if ccQueued and ccQueued.kind == s.kind and ccQueued.c == c and ccQueued.i == i and now - ccQueued.wrote < 500
+        and not DK.rewrite then return end
+    ccOut.kind, ccOut.cc, ccOut.imm = s.kind or 0, cc, imm
+    if ccProtocol:Send(ccOut) then
         ccQueued = ccQueued or { since = now }
-        ccQueued.kind, ccQueued.ccTo, ccQueued.immTo = s.kind, s.ccTo, s.immTo
+        ccQueued.kind, ccQueued.ccTo, ccQueued.immTo, ccQueued.c, ccQueued.i, ccQueued.wrote = s.kind, s.ccTo, s.immTo, c, i, now
     end
 end
 
 -- true: my own state was read again (ten times a second)
-local function UpdateCC(now)
-    local share = ccProtocol and DK.sv.teamShare and IsUnitGrouped("player") and not (ccProtocol.IsEnabled and not ccProtocol:IsEnabled())
+local function UpdateCC(now, grouped)
+    if not ccQueued and now - ccReadAt < 100 then return false end
+    local share = ccProtocol and DK.sv.teamShare and grouped and not (ccProtocol.IsEnabled and not ccProtocol:IsEnabled())
     if ccQueued and (not share or DK.sentNow or now - ccQueued.since > 3000) then
         if share then ccSent = ccQueued end
         ccQueued = nil
@@ -669,11 +687,21 @@ local function OnCC(tag, data)
 end
 DK.OnCCData = OnCC
 
+local ccSeen = {}       -- group tag -> what the last look at that member's buffs gave
+
 -- One member: what they told me and what I can see on them, whichever runs longer.
 local function MemberCC(tag, name, now, near)
     local kind, ccFrom, ccTo, immFrom, immTo, open
     if near then
-        kind, ccFrom, ccTo, immFrom, immTo = ReadCC(tag, now)
+        -- Reading every buff of every member is the dearest part of this list: each member's are
+        -- read on every second drawing, and at once when something that was read has run out.
+        local s = ccSeen[tag]
+        if not s then s = { at = -1e9 } ccSeen[tag] = s end
+        if s.name ~= name or now < s.at or now - s.at >= 190 or (s.ccTo and s.ccTo <= now) or (s.immTo and s.immTo <= now) then
+            s.name, s.at = name, now
+            s.kind, s.ccFrom, s.ccTo, s.immFrom, s.immTo = ReadCC(tag, now)
+        end
+        kind, ccFrom, ccTo, immFrom, immTo = s.kind, s.ccFrom, s.ccTo, s.immFrom, s.immTo
         open = kind ~= nil and ccTo == nil
     end
     local m = ccTeam[name]
@@ -736,16 +764,16 @@ local function DrawCC(now)
         else
             free = free + 1
         end
-        r.name:SetText(name)
-        r.name:SetColor(c[1], c[2], c[3], 1)
-        r.text:SetText(text)
-        r.text:SetColor(c[1], c[2], c[3], 1)
-        r.fill:SetHidden(not part)
+        Text(r.name, name)
+        Color(r.name, c[1], c[2], c[3], 1)
+        Text(r.text, text)
+        Color(r.text, c[1], c[2], c[3], 1)
+        Hide(r.fill, not part)
         if part then
-            r.fill:SetDimensions(max(1, CC_BAR_W * max(0, min(1, part))), 10)
+            Size(r.fill, max(1, CC_BAR_W * max(0, min(1, part))), 10)
             Paint(r.fill, c, 0.9)
         end
-        r.row:SetHidden(false)
+        Hide(r.row, false)
     end
     if DK.sv.ccList and not DK.moving then
         if preview then
@@ -754,30 +782,30 @@ local function DrawCC(now)
             Add("Member 3")
             Add("Member 4", nil, nil, nil, nil, nil, nil, "far")
         else
-            for i = 1, DK.MemberCount() do
-                local tag = DK.MemberTag(i)
-                if tag and IsUnitOnline(tag) then
-                    local name = GetUnitDisplayName(tag)
-                    if AreUnitsEqual(tag, "player") then
+            local list, count = DK.Roster(now)
+            for i = 1, count do
+                local p = list[i]
+                if p.online then
+                    if p.me then
                         local s = ccMine
-                        if IsUnitDead(tag) then Add("You", nil, nil, nil, nil, nil, nil, "dead")
+                        if p.dead then Add("You", nil, nil, nil, nil, nil, nil, "dead")
                         else Add("You", s.kind, s.ccFrom, s.ccTo, s.immFrom, s.immTo, s.kind ~= nil and s.ccTo == nil) end
-                    elseif IsUnitDead(tag) then
-                        Add(Short(name), nil, nil, nil, nil, nil, nil, "dead")
+                    elseif p.dead then
+                        Add(p.short, nil, nil, nil, nil, nil, nil, "dead")
+                    -- Too far to see, and they never told me anything: nothing is known.
+                    elseif not p.near and not ccTeam[p.name] then
+                        Add(p.short, nil, nil, nil, nil, nil, nil, "far")
                     else
-                        local near = IsUnitInGroupSupportRange(tag)
-                        -- Too far to see, and they never told me anything: nothing is known.
-                        if not near and not ccTeam[name] then Add(Short(name), nil, nil, nil, nil, nil, nil, "far")
-                        else Add(Short(name), MemberCC(tag, name, now, near)) end
+                        Add(p.short, MemberCC(p.tag, p.name, now, p.near))
                     end
                 end
             end
         end
     end
-    for i = n + 1, ROWS do ccRows[i].row:SetHidden(true) end
-    ccHead:SetHidden(n == 0)
+    for i = n + 1, ROWS do Hide(ccRows[i].row, true) end
+    Hide(ccHead, n == 0)
     if n > 0 then
-        ccHead:SetText(string.format("|c%s%d in CC|r    |c%s%d immune|r    |cD9D9D9%d not immune|r", DK.Hex(GOLD), inCC, DK.Hex(GREEN), immune, free))
+        Text(ccHead, string.format("|c%s%d in CC|r    |c%s%d immune|r    |cD9D9D9%d not immune|r", DK.Hex(GOLD), inCC, DK.Hex(GREEN), immune, free))
     end
 end
 
@@ -792,13 +820,13 @@ local function DrawUlts(now)
             r.icon:SetTexture(GetAbilityIcon(id))
         end
         local c = dead and GREY or pct >= 100 and GREEN or GOLD
-        r.name:SetText(name)
-        r.name:SetColor(c[1], c[2], c[3], 1)
-        r.pct:SetText(pct .. "%")
-        r.pct:SetColor(c[1], c[2], c[3], 1)
-        r.fill:SetDimensions(max(1, FILL_W * pct / 100), 8)
+        Text(r.name, name)
+        Color(r.name, c[1], c[2], c[3], 1)
+        Text(r.pct, DK.Percent(pct))
+        Color(r.pct, c[1], c[2], c[3], 1)
+        Size(r.fill, max(1, FILL_W * pct / 100), 8)
         Paint(r.fill, c, 0.9)
-        r.row:SetHidden(false)
+        Hide(r.row, false)
     end
     if DK.sv.ultShow and not DK.moving then
         if preview then
@@ -808,34 +836,57 @@ local function DrawUlts(now)
             Add("Member 3", id, 64)
             Add("Member 4", id, 12)
         else
-            for i = 1, DK.MemberCount() do
-                local tag = DK.MemberTag(i)
-                if tag and IsUnitOnline(tag) then
-                    local name = GetUnitDisplayName(tag)
-                    if AreUnitsEqual(tag, "player") then
+            local list, count = DK.Roster(now)
+            for i = 1, count do
+                local p = list[i]
+                if p.online then
+                    if p.me then
                         local id, pct = MyUlt()
-                        Add(Short(name), id, pct, IsUnitDead(tag))
+                        Add(p.short, id, pct, p.dead)
                     else
-                        local m = team[name]
-                        if m and m.seen and now - m.seen < STALE_MS then Add(Short(name), m.ult, m.pct, IsUnitDead(tag)) end
+                        local m = team[p.name]
+                        if m and m.seen and now - m.seen < STALE_MS then Add(p.short, m.ult, m.pct, p.dead) end
                     end
                 end
             end
         end
     end
-    for i = n + 1, ROWS do ultRows[i].row:SetHidden(true) end
+    for i = n + 1, ROWS do Hide(ultRows[i].row, true) end
+end
+
+local barNames = {}
+
+-- One bar. n: the rows so far; gives back the new number. text: instead of the time left.
+local function AddBar(n, name, lands, now, ref, text)
+    if n >= ROWS then return n end
+    n = n + 1
+    local r = barRows[n]
+    local left = lands - now
+    local off = ref and lands - ref or 0
+    local onTime = abs(off) <= ON_TIME
+    local c = onTime and GREEN or GOLD
+    Text(r.name, name)
+    Size(r.fill, max(1, BAR_W * min(1, max(0, left) / SPAN)), BAR_H - 8)
+    Paint(r.fill, c, 0.85)
+    -- "+0.4": lands 0.4 s after the group.
+    Text(r.text, text or left <= 0 and "hit" or string.format(onTime and "%.1f" or "%.1f  %+.1f", left / 1000, off / 1000))
+    Color(r.text, c[1], c[2], c[3], 1)
+    Hide(r.row, false)
+    return n
 end
 
 local function DrawBars(now)
     local combo = DK.GetCombo()
-    if not combo and barsShown == 0 and next(team) == nil then return end      -- nothing to do, most of the time
     local show = DK.sv.barsShow and not DK.moving
-    local names = {}
+    local count = 0
     for name, m in pairs(team) do
         if m.lands and now > m.lands + 400 then m.lands, m.live = nil, nil end
-        if m.lands then names[#names + 1] = name end
+        if m.lands then count = count + 1 barNames[count] = name end
     end
-    table.sort(names)
+    for i = #barNames, count + 1, -1 do barNames[i] = nil end
+    -- Nothing runs and nothing is on screen: that is most of the time.
+    if barsShown == 0 and not (show and (combo or count > 0)) then return end
+    table.sort(barNames)
 
     -- The moment to compare with: my own burst, otherwise the burst leader's.
     local ref = combo and combo.impact
@@ -846,48 +897,33 @@ local function DrawBars(now)
     end
 
     local n, startAt = 0, nil
-    local function Add(name, lands)
-        if n >= ROWS then return end
-        n = n + 1
-        local r = barRows[n]
-        local left = lands - now
-        local off = ref and lands - ref or 0
-        local onTime = abs(off) <= ON_TIME
-        local c = onTime and GREEN or GOLD
-        r.name:SetText(name)
-        r.fill:SetDimensions(max(1, BAR_W * min(1, max(0, left) / SPAN)), BAR_H - 8)
-        Paint(r.fill, c, 0.85)
-        -- "+0.4": lands 0.4 s after the group.
-        r.text:SetText(left <= 0 and "hit" or string.format(onTime and "%.1f" or "%.1f  %+.1f", left / 1000, off / 1000))
-        r.text:SetColor(c[1], c[2], c[3], 1)
-        r.row:SetHidden(false)
-    end
     if show then
         -- My own bar counts down from the call on, the others appear with their first press.
-        local mine = combo and (IsUnitGrouped("player") or combo.follow or combo.practice or DK.sv.soloShow) and (DK.Landing() or combo.impact)
+        local mine = combo and (DK.grouped or combo.follow or combo.practice or DK.sv.soloShow) and (DK.Landing() or combo.impact)
         if mine and now <= mine + 400 then
-            Add("You", mine)
             -- Before my first press: a mark on my bar. When the bar has shrunk to it, I start.
             local start = combo.numCasts == 0 and combo.first and combo.offs[combo.first] and combo.impact - combo.offs[combo.first]
+            local text
             if start and start > now then
                 startAt = start
-                barRows[1].text:SetText(string.format("%.1f  go in %.1f", (mine - now) / 1000, (start - now) / 1000))
+                text = string.format("%.1f  go in %.1f", (mine - now) / 1000, (start - now) / 1000)
             end
+            n = AddBar(n, "You", mine, now, ref, text)
         end
-        for _, name in ipairs(names) do Add(Short(name), team[name].lands) end
+        for i = 1, count do n = AddBar(n, Short(barNames[i]), team[barNames[i]].lands, now, ref) end
     end
-    for i = n + 1, ROWS do barRows[i].row:SetHidden(true) end
+    for i = n + 1, ROWS do Hide(barRows[i].row, true) end
     barsShown = n
 
-    startMark:SetHidden(startAt == nil)
+    Hide(startMark, startAt == nil)
     if startAt then
         startMark:ClearAnchors()
         startMark:SetAnchor(TOPLEFT, barRows[1].row, TOPLEFT, NAME_W + 6 + BAR_W * min(1, (combo.impact - startAt) / SPAN) - 1, 1)
     end
     local line = n > 0 and ref and ref > now
-    marker:SetHidden(not line)
+    Hide(marker, not line)
     if line then
-        marker:SetDimensions(2, n * BAR_H)
+        Size(marker, 2, n * BAR_H)
         marker:ClearAnchors()
         marker:SetAnchor(TOPLEFT, barRows[1].row, TOPLEFT, NAME_W + 6 + BAR_W * min(1, (ref - now) / SPAN), 0)
     end
@@ -903,12 +939,19 @@ function DK.TeamPreview(lands)
     end
 end
 
+local ccRead = false    -- my own state was read again in the last frame
+
 function DK.UpdateTeam(now, busy)
-    UpdateSending(now, busy)
-    SharePotion(now)
-    ShareVersion()
+    local grouped = DK.grouped
+    UpdateSending(now, busy, grouped)
+    -- While a call or my own status waits to go out, the small messages behind it are written
+    -- again in every frame as well, so that the order in which they leave stays the same.
+    if queued then DK.rewrite = true end
+    -- The potion: while a message waits, when my state was just read, and while the group has not heard from me.
+    if potQueued or ccRead or potSent.readyAt == nil then SharePotion(now, grouped) end
+    ShareVersion(grouped)
     if preview and now > preview then preview, drawnAt = nil, -1e9 end
-    if not IsUnitGrouped("player") then
+    if not grouped then
         for name, m in pairs(team) do
             if m.seen then team[name] = nil end         -- heard in a group that is gone
         end
@@ -916,7 +959,8 @@ function DK.UpdateTeam(now, busy)
         if next(potTeam) then potTeam = {} end
     end
     DrawBars(now)
-    if UpdateCC(now) and (DK.sv.ccList or ccDrawn) then
+    ccRead = UpdateCC(now, grouped)
+    if ccRead and (DK.sv.ccList or ccDrawn) then
         DrawCC(now)
         ccDrawn = DK.sv.ccList
     end

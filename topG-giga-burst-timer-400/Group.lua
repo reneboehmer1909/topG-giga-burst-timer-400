@@ -41,22 +41,37 @@ local function FindMember(name)
     end
 end
 
-function DK.LeaderTag()
+local lastTag       -- where the chosen leader was found the last time
+
+local function FindLeader()
     if not IsUnitGrouped("player") then return nil end
-    local tag = leaderName and FindMember(leaderName)
+    local tag = leaderName and (lastTag and GetUnitDisplayName(lastTag) == leaderName and lastTag or FindMember(leaderName))
+    lastTag = tag or nil
     -- A chosen leader who is offline hands over to the crown until they are back.
     if not tag or not IsUnitOnline(tag) then tag = GetGroupLeaderUnitTag() end
     if tag == "" then return nil end
     return tag
 end
 
+-- Every part of the addon asks who leads, several times a frame. While the frame's update runs
+-- (DK.UpdateGroup) they all get the answer that was found at its start; keys, commands, menus and
+-- messages from the group ask the game.
+local inFrame, frameLeader, frameMine = false, nil, false
+
+function DK.LeaderTag()
+    if inFrame then return frameLeader end
+    return FindLeader()
+end
+
 function DK.IsLeader()
-    local tag = DK.LeaderTag()
+    if inFrame then return frameMine end
+    local tag = FindLeader()
     return tag ~= nil and AreUnitsEqual(tag, "player")
 end
 
 -- The choice survives /reloadui and a relog, as long as the group is still the same.
 local function Remember()
+    inFrame = false     -- the leader just changed: ask the game for the rest of this frame
     DK.sv.leaderName, DK.sv.leaderMine, DK.sv.leaderAt = leaderName, iClaimed or nil, leaderName and GetTimeStamp() or nil
     if DK.RefreshSettings then DK.RefreshSettings() end
 end
@@ -161,6 +176,10 @@ end
 -- So the queued message is replaced every frame with a fresh "time until impact" until
 -- the broadcast cooldown jumps up, which means it just went out.
 local function UpdateOutbox(now)
+    if not DK.grouped then
+        outbox.burst, outbox.claim, lastCooldown, DK.cooldown, DK.sentNow = nil, nil, nil, nil, false
+        return
+    end
     local slot = outbox.burst and "burst" or outbox.claim and "claim"
     local cooldown = GetGroupAddOnDataBroadcastCooldownRemainingMS()
     local m = slot and outbox[slot]
@@ -173,14 +192,14 @@ local function UpdateOutbox(now)
             m.queued = false
         end
     end
-    lastCooldown = cooldown
+    lastCooldown, DK.cooldown = cooldown, cooldown
     if not m then return end
     local left = m.code or 0
     if m.impact then
         -- One full ping: my press is already ahead of what I see on screen, on the way there and back.
         left = m.impact - now - GetLatency()
     end
-    if m.copies <= 0 or now > m.ends or (m.impact and left <= 0) or not IsUnitGrouped("player") then
+    if m.copies <= 0 or now > m.ends or (m.impact and left <= 0) then
         outbox[slot] = nil
         return
     end
@@ -221,7 +240,7 @@ end
 local function ShareStyle(now, busy)
     if not styleProtocol or now - styleAt < 500 then return end
     styleAt = now
-    if not IsUnitGrouped("player") or not DK.IsLeader() then styleSent = {} return end
+    if not DK.grouped or not DK.IsLeader() then styleSent = {} return end
     if busy or DK.CrewBusy() or (styleProtocol.IsEnabled and not styleProtocol:IsEnabled()) then return end
     for line = 1, 2 do
         local text, color = MyStyle(line)
@@ -459,8 +478,7 @@ end
 
 local function UpdateBeacon(now)
     local tag = DK.sv.beacon and DK.LeaderTag()
-    local show = tag and not AreUnitsEqual(tag, "player") and IsUnitOnline(tag)
-        and GetUnitZoneIndex(tag) == GetUnitZoneIndex("player") and IsGroupMemberInSameInstanceAsPlayer(tag)
+    local show = tag and not DK.IsLeader() and IsUnitOnline(tag) and DK.leaderHere and IsGroupMemberInSameInstanceAsPlayer(tag)
     -- /topg test: over my own head for a moment, to see what it looks like.
     if not show and DK.sv.beacon and DK.testUntil and now < DK.testUntil then tag, show = "player", true end
     local x, y, z
@@ -468,30 +486,28 @@ local function UpdateBeacon(now)
         _, x, y, z = GetUnitRawWorldPosition(tag)
         if x == 0 and z == 0 then show = false end
     end
-    beam:SetHidden(not show)
-    arrow:SetHidden(not show)
+    DK.Show3D(beam, show)
+    DK.Show3D(arrow, show)
     if not show then return end
 
     local c = DK.color.beam
-    -- Seen through hills and walls like the aim beam, or hidden behind them like RdK's.
-    beam:Set3DRenderSpaceUsesDepthBuffer(not DK.sv.beaconThrough)
     local heading = GetPlayerCameraHeading()
     if heading > math.pi then heading = heading - 2 * math.pi end
-    -- The beam: on the leader's position. Hidden by the ground it has half of itself under it, like
-    -- RdK's; seen through everything it stands on the leader's feet, so that it does not show below the floor.
-    beam:SetColor(c[1], c[2], c[3], 0.75)
+    -- The beam: on the leader's position. Seen through hills and walls like the aim beam, or hidden
+    -- behind them like RdK's. Hidden by the ground it has half of itself under it, like RdK's; seen
+    -- through everything it stands on the leader's feet, so that it does not show below the floor.
+    local through = DK.sv.beaconThrough and true or false
+    DK.Look3D(beam, BEAM_W, BEAM_H, c[1], c[2], c[3], 0.75, not through)
     local bx, by, bz = WorldPositionToGuiRender3DPosition(x, y, z)
-    beam:Set3DRenderSpaceOrigin(bx, by + (DK.sv.beaconThrough and BEAM_H / 2 or 0), bz)
-    beam:Set3DRenderSpaceOrientation(0, heading, 0)
+    DK.Place3D(beam, bx, by + (through and BEAM_H / 2 or 0), bz, 0, heading)
     -- The arrow grows with distance so it stays readable across a battlefield, and bobs a little.
     local _, px, _, pz = GetUnitRawWorldPosition("player")
     local meters = math.sqrt((x - px) ^ 2 + (z - pz) ^ 2) / 100
     local size = max(1.6, meters * 0.06)
     local tip = HEAD_CM + 15 * math.sin(now / 200)
-    arrow:SetColor(c[1], c[2], c[3], 1)
-    arrow:Set3DLocalDimensions(size, size)
-    arrow:Set3DRenderSpaceOrigin(WorldPositionToGuiRender3DPosition(x, y + tip + size * 50, z))
-    arrow:Set3DRenderSpaceOrientation(0, heading, 0)
+    DK.Look3D(arrow, size, size, c[1], c[2], c[3], 1)
+    local ax, ay, az = WorldPositionToGuiRender3DPosition(x, y + tip + size * 50, z)
+    DK.Place3D(arrow, ax, ay, az, 0, heading)
 end
 
 ---------------------------------------------------------------------------
@@ -510,13 +526,24 @@ function DK.GroupStatus()
 end
 
 function DK.UpdateGroup(now)
-    DK.KeepWorlds()
+    -- What every part asks in every frame is asked once, here.
+    DK.grouped, DK.fighting = IsUnitGrouped("player"), IsUnitInCombat("player")
+    frameLeader = FindLeader()
+    frameMine = frameLeader ~= nil and AreUnitsEqual(frameLeader, "player")
+    inFrame = true
+    -- The leader is in my zone: the beams and the ring are only drawn then.
+    DK.leaderHere = frameLeader ~= nil and (frameMine or GetUnitZoneIndex(frameLeader) == GetUnitZoneIndex("player"))
+    DK.KeepWorlds(now)
     if protocol then UpdateOutbox(now) end
     -- One broadcast holds 32 bytes: a part of a plan or build and the small messages take turns.
     local busy = outbox.burst ~= nil or outbox.claim ~= nil
     ShareStyle(now, busy)
     DK.UpdateCrew(now, busy or DK.TeamQueued())
-    DK.UpdateTeam(now, busy or (DK.CrewBusy() and not IsUnitInCombat("player")))
+    -- A small message that waits to go out is only written again when its content changed. While a
+    -- call, the leader's name or a part of a plan waits, all of them are written again in every
+    -- frame, so that the order in which LibGroupBroadcast sends them stays as it always was.
+    DK.rewrite = busy or DK.CrewBusy()
+    DK.UpdateTeam(now, busy or (DK.CrewBusy() and not DK.fighting))
     DK.UpdateBuilds(now)
     DK.UpdatePresets(now)
     DK.UpdateAgony(now)
@@ -526,6 +553,7 @@ function DK.UpdateGroup(now)
     DK.UpdateAim(now)
     DK.UpdateSynergy(now)
     UpdateBeacon(now)
+    inFrame = false
 end
 
 function DK.InitGroup()

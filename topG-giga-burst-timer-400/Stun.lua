@@ -25,8 +25,8 @@ local CC_RESULT = {
 
 local protocol              -- nil if LibGroupBroadcast is missing
 local enemies = {}          -- number made from the enemy's name -> { name, from, ccTo, immTo }
-local applied = {}          -- "ability:unit" -> the enemy that crowd control of mine is on
-local lengths = {}          -- "ability:unit" -> { at, ms }: a length the game reported just before its crowd control
+local applied = {}          -- ability and unit (one number) -> the enemy that crowd control of mine is on
+local lengths = {}          -- ability and unit -> { at, ms }: a length the game reported just before its crowd control
 local pending = {}          -- numbers of the enemies the group has to be told about
 local queued                -- my message while it waits in LibGroupBroadcast: { numbers, since }
 local preview               -- /topg test: samples until this time
@@ -34,6 +34,7 @@ local head, rows = nil, {}
 local drawnAt, drawn = -1e9, false
 
 local function Clean(name) return name and name ~= "" and zo_strformat("<<1>>", name) or "" end
+local Hide, Text, Size, Color, Fill = DK.Hide, DK.Text, DK.Size, DK.Color, DK.Fill
 
 -- Only where players fight players: Cyrodiil and the Imperial City, battlegrounds, and a duel.
 local function InArea()
@@ -54,10 +55,14 @@ end
 function DK.OnStunEvent(_, result, isError, _, _, _, _, _, targetName, targetType, hitValue, _, _, _, _, targetUnitId, abilityId)
     if isError or targetType == COMBAT_UNIT_TYPE_PLAYER or targetType == COMBAT_UNIT_TYPE_GROUP
         or targetType == COMBAT_UNIT_TYPE_PLAYER_PET or not targetUnitId or targetUnitId == 0 then return end
-    local key = abilityId .. ":" .. targetUnitId
+    -- Every hit of mine comes through here: only crowd control, a reported length and an end matter.
+    local cc = CC_RESULT[result]
+    local gained = result == ACTION_RESULT_EFFECT_GAINED_DURATION and hitValue and hitValue >= 300 and hitValue <= 30000
+    if not (cc or gained or (result == ACTION_RESULT_EFFECT_FADED and next(applied))) then return end
+    if (cc or gained) and not InArea() then return end
+    local key = targetUnitId * 1048576 + abilityId
     local now = GetGameTimeMilliseconds()
-    if CC_RESULT[result] then
-        if not InArea() then return end
+    if cc then
         local name = Clean(targetName)
         if name == "" then return end
         local number = DK.AgonyNumber(name)
@@ -67,11 +72,11 @@ function DK.OnStunEvent(_, result, isError, _, _, _, _, _, targetName, targetTyp
         e.name, e.from = name, now
         Set(e, now, now + (l and now - l.at < 100 and l.ms or GUESS_MS))
         applied[key], lengths[key] = e, nil
-    elseif result == ACTION_RESULT_EFFECT_GAINED_DURATION and hitValue and hitValue >= 300 and hitValue <= 30000 then
+    elseif gained then
         local e = applied[key]
         if e and now - e.from < 100 then Set(e, now, e.from + hitValue)
         else lengths[key] = { at = now, ms = hitValue } end
-    elseif result == ACTION_RESULT_EFFECT_FADED then
+    else
         -- It ended: it ran out, or the enemy broke free. Immunity counts from now.
         local e = applied[key]
         if e then
@@ -121,6 +126,7 @@ local function Share(now)
     if #words > 0 and protocol:Send({ words = words }) then
         queued = queued or { since = now }
         queued.numbers = numbers
+        DK.rewrite = true       -- the aim beam's message comes after this one, as it always did
     else
         queued = nil
     end
@@ -173,17 +179,16 @@ local function Draw(now)
         if n > ROWS then return end
         local r = rows[n]
         local c = immLeft <= 0 and GREEN or GOLD
-        r.name:SetText(name)
-        r.name:SetColor(c[1], c[2], c[3], 1)
-        r.text:SetText(immLeft <= 0 and "stunnable" or string.format(ccLeft > 0 and "in CC %.1f" or "immune %.1f", immLeft / 1000))
-        r.text:SetColor(c[1], c[2], c[3], 1)
-        r.fill:SetHidden(immLeft <= 0)
+        Text(r.name, name)
+        Color(r.name, c[1], c[2], c[3], 1)
+        Text(r.text, immLeft <= 0 and "stunnable" or string.format(ccLeft > 0 and "in CC %.1f" or "immune %.1f", immLeft / 1000))
+        Color(r.text, c[1], c[2], c[3], 1)
+        Hide(r.fill, immLeft <= 0)
         if immLeft > 0 then
-            r.fill:SetDimensions(max(1, BAR_W * min(1, immLeft / max(1, whole))), 10)
-            r.fill:SetCenterColor(c[1], c[2], c[3], 0.9)
-            r.fill:SetEdgeColor(c[1], c[2], c[3], 0.9)
+            Size(r.fill, max(1, BAR_W * min(1, immLeft / max(1, whole))), 10)
+            Fill(r.fill, c[1], c[2], c[3], 0.9)
         end
-        r.row:SetHidden(false)
+        Hide(r.row, false)
     end
     if DK.sv.stunShow and not DK.moving then
         if preview then
@@ -205,12 +210,12 @@ local function Draw(now)
             end
         end
     end
-    for i = min(n, ROWS) + 1, ROWS do rows[i].row:SetHidden(true) end
-    head:SetHidden(n == 0)
+    for i = min(n, ROWS) + 1, ROWS do Hide(rows[i].row, true) end
+    Hide(head, n == 0)
     if n > 0 then
         local text = string.format("%d%% stunnable (%d of %d)", floor(free / n * 100 + 0.5), free, n)
         if free < n then text = text .. string.format(" - all in %.1f s", last / 1000) end
-        head:SetText("|c" .. DK.Hex(free == n and GREEN or GOLD) .. text .. "|r")
+        Text(head, "|c" .. DK.Hex(free == n and GREEN or GOLD) .. text .. "|r")
     end
     return n > 0
 end

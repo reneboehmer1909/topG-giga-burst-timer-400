@@ -388,8 +388,9 @@ function DK.OnBuildData(tag, data)
 end
 
 function DK.UpdateBuilds(now)
-    if not protocol or IsUnitInCombat("player") then return end
-    if not IsUnitGrouped("player") then
+    if not (answerDue or resend or next(asked) or next(boxes)) then return end      -- nothing is going on
+    if not protocol or DK.fighting then return end
+    if not DK.grouped then
         if next(asked) or next(boxes) then asked, boxes = {}, {} end
         answerDue, resend = false, nil
         return

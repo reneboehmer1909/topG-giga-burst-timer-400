@@ -32,7 +32,7 @@ local preview               -- /topg test: samples until this time
 local drawnAt, drawn = -1e9, false
 local hooked = false
 
-local function Short(name) return (name:gsub("^@", "")) end
+local Hide, Text, Size, Color, Fill, Alpha = DK.Hide, DK.Text, DK.Size, DK.Color, DK.Fill, DK.Alpha
 
 local function Box(parent, w, h)
     local b = WM:CreateControl(nil, parent, CT_BACKDROP)
@@ -41,10 +41,7 @@ local function Box(parent, w, h)
     return b
 end
 
-local function Paint(box, c, alpha)
-    box:SetCenterColor(c[1], c[2], c[3], alpha)
-    box:SetEdgeColor(c[1], c[2], c[3], alpha)
-end
+local function Paint(box, c, alpha) Fill(box, c[1], c[2], c[3], alpha) end
 
 function DK.BuildFrames()
     local sv = DK.sv
@@ -111,13 +108,13 @@ end
 function DK.ResetFrames() resources = nil end
 
 -- Part of the stamina and of the magicka this member has left (0 to 1), nil if nobody tells.
-local function Pools(tag, me)
+local function Pools(tag, me, name)
     if me then
         local s, sMax = GetUnitPower("player", STAMINA)
         local m, mMax = GetUnitPower("player", MAGICKA)
         return (s or 0) / max(1, sMax or 0), (m or 0) / max(1, mMax or 0)
     end
-    local told = pools[GetUnitDisplayName(tag)]
+    local told = pools[name]
     if told then return told[1], told[2] end
     local api = Resources()
     if not api then return nil, nil end
@@ -126,10 +123,12 @@ local function Pools(tag, me)
     return stamina, magicka
 end
 
+local out = {}      -- LibGroupBroadcast packs a message at once and does not keep the table
+
 -- Tells the group my stamina and magicka: seldom, and only when they changed noticeably.
 local function Share(now)
     if not protocol or now - sent.at < POOL_MS then return end
-    if not IsUnitGrouped("player") then
+    if not DK.grouped then
         if next(pools) then pools = {} end
         return
     end
@@ -137,7 +136,8 @@ local function Share(now)
     local s, m = Pools("player", true)
     s, m = floor(s * 100 + 0.5), floor(m * 100 + 0.5)
     if sent.s and math.abs(s - sent.s) < POOL_STEP and math.abs(m - sent.m) < POOL_STEP then return end
-    if protocol:Send({ sta = s, mag = m }) then sent.at, sent.s, sent.m = now, s, m end
+    out.sta, out.mag = s, m
+    if protocol:Send(out) then sent.at, sent.s, sent.m = now, s, m end
 end
 
 local function OnData(tag, data)
@@ -171,26 +171,26 @@ local function Draw(now)
         if n >= ROWS then return end
         n = n + 1
         local r = rows[n]
-        r.name:SetText(name)
+        Text(r.name, name)
         -- The burst leader's name is gold.
-        if state then r.name:SetColor(0.7, 0.7, 0.7, 1)
-        elseif leader then r.name:SetColor(GOLD[1], GOLD[2], GOLD[3], 1)
-        else r.name:SetColor(1, 1, 1, 1) end
-        r.text:SetText(state or string.format("%d%%", floor(hp * 100 + 0.5)))
-        r.text:SetColor(1, 1, 1, state and 0.7 or 1)
-        r.hp:SetHidden(state ~= nil or hp <= 0)
+        if state then Color(r.name, 0.7, 0.7, 0.7, 1)
+        elseif leader then Color(r.name, GOLD[1], GOLD[2], GOLD[3], 1)
+        else Color(r.name, 1, 1, 1, 1) end
+        Text(r.text, state or DK.Percent(floor(hp * 100 + 0.5)))
+        Color(r.text, 1, 1, 1, state and 0.7 or 1)
+        Hide(r.hp, state ~= nil or hp <= 0)
         if not state and hp > 0 then
-            r.hp:SetDimensions(max(1, W * min(1, hp)), HP_H)
+            Size(r.hp, max(1, W * min(1, hp)), HP_H)
             local low = hp < LOW
-            if low and not bright then Paint(r.hp, { HEALTH_C[1] * 0.45, HEALTH_C[2] * 0.45, HEALTH_C[3] * 0.45 }, 0.6)
+            if low and not bright then Fill(r.hp, HEALTH_C[1] * 0.45, HEALTH_C[2] * 0.45, HEALTH_C[3] * 0.45, 0.6)
             else Paint(r.hp, HEALTH_C, low and 1 or 0.8) end
         end
-        r.stamina:SetHidden(state ~= nil or stamina == nil)
-        if not state and stamina then r.stamina:SetDimensions(max(1, W * max(0, min(1, stamina))), LINE_H) end
-        r.magicka:SetHidden(state ~= nil or magicka == nil)
-        if not state and magicka then r.magicka:SetDimensions(max(1, W * max(0, min(1, magicka))), LINE_H) end
-        r.row:SetAlpha(far and 0.45 or 1)
-        r.row:SetHidden(false)
+        Hide(r.stamina, state ~= nil or stamina == nil)
+        if not state and stamina then Size(r.stamina, max(1, W * max(0, min(1, stamina))), LINE_H) end
+        Hide(r.magicka, state ~= nil or magicka == nil)
+        if not state and magicka then Size(r.magicka, max(1, W * max(0, min(1, magicka))), LINE_H) end
+        Alpha(r.row, far and 0.45 or 1)
+        Hide(r.row, false)
     end
     if DK.sv.framesShow and not DK.moving then
         if preview then
@@ -200,26 +200,24 @@ local function Draw(now)
             Add("Member 4", 0, nil, nil, "dead")
         else
             local leader = DK.LeaderTag()
-            for i = 1, DK.MemberCount() do
-                local tag = DK.MemberTag(i)
-                if tag then
-                    local me = AreUnitsEqual(tag, "player")
-                    local name = me and "You" or Short(GetUnitDisplayName(tag) or "")
-                    local isLeader = leader ~= nil and AreUnitsEqual(tag, leader)
-                    if not IsUnitOnline(tag) then
-                        Add(name, 0, nil, nil, "offline", false, isLeader)
-                    elseif IsUnitDead(tag) then
-                        Add(name, 0, nil, nil, "dead", false, isLeader)
-                    else
-                        local cur, top = GetUnitPower(tag, HEALTH)
-                        local stamina, magicka = Pools(tag, me)
-                        Add(name, (cur or 0) / max(1, top or 0), stamina, magicka, nil, not me and not IsUnitInGroupSupportRange(tag), isLeader)
-                    end
+            local list, count = DK.Roster(now)
+            for i = 1, count do
+                local p = list[i]
+                local name = p.me and "You" or p.short
+                local isLeader = p.tag == leader       -- both are the game's group tags
+                if not p.online then
+                    Add(name, 0, nil, nil, "offline", false, isLeader)
+                elseif p.dead then
+                    Add(name, 0, nil, nil, "dead", false, isLeader)
+                else
+                    local cur, top = GetUnitPower(p.tag, HEALTH)
+                    local stamina, magicka = Pools(p.tag, p.me, p.name)
+                    Add(name, (cur or 0) / max(1, top or 0), stamina, magicka, nil, not p.near, isLeader)
                 end
             end
         end
     end
-    for i = n + 1, ROWS do rows[i].row:SetHidden(true) end
+    for i = n + 1, ROWS do Hide(rows[i].row, true) end
     return n > 0
 end
 
@@ -233,7 +231,7 @@ function DK.UpdateFrames(now)
     if now - drawnAt < 100 then return end
     drawnAt = now
     Share(now)
-    if DK.sv.framesShow and (preview or DK.MemberCount() > 0) or drawn then
+    if DK.sv.framesShow and (preview or DK.grouped or DK.sv.soloShow) or drawn then
         drawn = Draw(now)
     end
 end

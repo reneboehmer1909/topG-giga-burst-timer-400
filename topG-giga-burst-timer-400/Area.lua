@@ -323,7 +323,7 @@ function DK.StackAgain() stackSent = nil end
 local function ShareStack(now)
     if now - stackCheckedAt < 500 then return end
     stackCheckedAt = now
-    if not IsUnitGrouped("player") then
+    if not DK.grouped then
         stackSent = nil
         if next(stackTold) then stackTold = {} end
         return
@@ -346,31 +346,37 @@ local function DrawStack()
     -- The colors are the leader's if the leader chose any, else the ones of my own Colors menu.
     local inside, outside = DK.sv.stackColorIn, DK.sv.stackColorOut
     if DK.sv.stackSee and not DK.moving then
-        if IsUnitGrouped("player") then
+        if DK.grouped then
             local leader = DK.LeaderTag()
             if leader then
-                if AreUnitsEqual(leader, "player") then radius = DK.sv.stackOn and DK.sv.stackRadius or nil
+                if DK.IsLeader() then radius = DK.sv.stackOn and DK.sv.stackRadius or nil
                 else
-                    radius = stackTold[GetUnitDisplayName(leader)]
-                    inside, outside = DK.StackColors(GetUnitDisplayName(leader))
+                    local name = GetUnitDisplayName(leader)
+                    radius = stackTold[name]
+                    inside, outside = DK.StackColors(name)
                 end
-                if radius and IsUnitOnline(leader) and not IsUnitDead(leader)
-                    and GetUnitZoneIndex(leader) == GetUnitZoneIndex("player") then center = leader end
+                if radius and DK.leaderHere and IsUnitOnline(leader) and not IsUnitDead(leader) then center = leader end
             end
         elseif DK.sv.stackOn then
             center, radius = "player", DK.sv.stackRadius        -- alone: my own ring, to look at it
         end
     end
     if not center then
-        for _, t in ipairs(stackRing) do t:SetHidden(true) end
+        for _, t in ipairs(stackRing) do DK.Show3D(t, false) end
         return
     end
     local _, lx, ly, lz = GetUnitRawWorldPosition(center)
     local _, mx, _, mz = GetUnitRawWorldPosition("player")
     local away = sqrt((lx - mx) ^ 2 + (lz - mz) ^ 2) / 100
     local x, y, z = WorldPositionToGuiRender3DPosition(lx, ly, lz)
-    -- Green while I am inside, gold when I am too far from the leader.
-    Lay(stackRing, x, y + LIFT, z, radius * 2, radius * 2, 0, away <= radius and (inside or DK.color.good) or (outside or DK.color.warn))
+    -- Green while I am inside, gold when I am too far from the leader. The two pictures are only
+    -- told what is new: the place while the leader moves, the colour when I step in or out.
+    local c = away <= radius and (inside or DK.color.good) or (outside or DK.color.warn)
+    for n, t in ipairs(stackRing) do
+        DK.Look3D(t, radius * 2, radius * 2, c[1], c[2], c[3], 0.95)
+        DK.Place3D(t, x, y + LIFT, z, n == 1 and -HALF_PI or HALF_PI, 0)
+        DK.Show3D(t, true)
+    end
 end
 
 function DK.InitArea(LGB, handler)

@@ -7,7 +7,7 @@
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
 -- build is the AddOnVersion of the manifest: the number the group compares to tell who has a newer version.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.31.0", build = 2310,
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.32.0", build = 2320,
     url = "https://github.com/reneboehmer1909/topG-giga-burst-timer-400/releases/latest" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
@@ -57,6 +57,111 @@ function DK.MemberTag(i)
     if IsUnitGrouped("player") then return GetGroupUnitTagByIndex(i) end
     return "player"
 end
+
+-- The group as the lists need it: one walk for all of them, about ten times a second, into tables
+-- that are used again. Returns the list and how many entries count (never use #list).
+local roster, rosterN, rosterAt, rosterSize = {}, 0, -1e9, -1
+function DK.Roster(now)
+    -- A group that grew, shrank or is gone is walked again at once.
+    local grouped = IsUnitGrouped("player")
+    local size = grouped and GetGroupSize() or DK.sv.soloShow and 1 or 0
+    if size == rosterSize and now >= rosterAt and now - rosterAt < 90 then return roster, rosterN end
+    rosterAt, rosterN, rosterSize = now, 0, size
+    for i = 1, size do
+        local tag = "player"
+        if grouped then tag = GetGroupUnitTagByIndex(i) end
+        if tag then
+            rosterN = rosterN + 1
+            local m = roster[rosterN]
+            if not m then m = {} roster[rosterN] = m end
+            m.tag, m.me, m.online, m.dead = tag, AreUnitsEqual(tag, "player"), IsUnitOnline(tag), IsUnitDead(tag)
+            m.near = m.me or IsUnitInGroupSupportRange(tag)
+            local name = GetUnitDisplayName(tag) or ""
+            if m.name ~= name then m.name, m.short = name, (name:gsub("^@", "")) end
+        end
+    end
+    return roster, rosterN
+end
+
+---------------------------------------------------------------------------
+-- Cheap writes: a control is only told what it does not have yet
+---------------------------------------------------------------------------
+-- Every setter of a control is a call into the game, and a list would set the same names, colours
+-- and sizes again many times a second. These keep the last value on the control. A property that
+-- is written through one of them must never be written directly after the control is built.
+function DK.Hide(c, hidden)
+    hidden = hidden and true or false
+    if c.dkHidden ~= hidden then c.dkHidden = hidden c:SetHidden(hidden) end
+end
+function DK.Text(c, text)
+    if c.dkText ~= text then c.dkText = text c:SetText(text) end
+end
+function DK.Size(c, w, h)
+    if c.dkW ~= w or c.dkH ~= h then c.dkW, c.dkH = w, h c:SetDimensions(w, h) end
+end
+function DK.Alpha(c, a)
+    if c.dkAlpha ~= a then c.dkAlpha = a c:SetAlpha(a) end
+end
+function DK.Color(c, r, g, b, a)
+    if c.dkR ~= r or c.dkG ~= g or c.dkB ~= b or c.dkA ~= a then
+        c.dkR, c.dkG, c.dkB, c.dkA = r, g, b, a
+        c:SetColor(r, g, b, a)
+    end
+end
+-- A box: its middle and its edge in one colour.
+function DK.Fill(c, r, g, b, a)
+    if c.dkR ~= r or c.dkG ~= g or c.dkB ~= b or c.dkA ~= a then
+        c.dkR, c.dkG, c.dkB, c.dkA = r, g, b, a
+        c:SetCenterColor(r, g, b, a)
+        c:SetEdgeColor(r, g, b, a)
+    end
+end
+
+-- Texts that come up again and again are built once: a name without its @, and "37%".
+local nicks, percents = {}, {}
+function DK.Nick(name)
+    local s = nicks[name]
+    if not s then
+        s = name:gsub("^@", "")
+        nicks[name] = s
+    end
+    return s
+end
+function DK.Percent(n)
+    local s = percents[n]
+    if not s then
+        s = n .. "%"
+        percents[n] = s
+    end
+    return s
+end
+
+-- The same for the pictures in the 3D world. What they were told is kept beside them, so that it
+-- can all be forgotten after a loading screen and told again.
+local seen = {}
+local function Seen(t)
+    local s = seen[t]
+    if not s then s = {} seen[t] = s end
+    return s
+end
+function DK.Show3D(t, on)
+    on = on and true or false
+    local s = Seen(t)
+    if s.on ~= on then s.on = on t:SetHidden(not on) end
+end
+-- Size, colour and whether the ground hides it (depth; nil leaves it as it is).
+function DK.Look3D(t, w, h, r, g, b, a, depth)
+    local s = Seen(t)
+    if s.w ~= w or s.h ~= h then s.w, s.h = w, h t:Set3DLocalDimensions(w, h) end
+    if s.r ~= r or s.g ~= g or s.b ~= b or s.a ~= a then s.r, s.g, s.b, s.a = r, g, b, a t:SetColor(r, g, b, a) end
+    if depth ~= nil and s.depth ~= depth then s.depth = depth t:Set3DRenderSpaceUsesDepthBuffer(depth) end
+end
+function DK.Place3D(t, x, y, z, pitch, yaw)
+    local s = Seen(t)
+    if s.x ~= x or s.y ~= y or s.z ~= z then s.x, s.y, s.z = x, y, z t:Set3DRenderSpaceOrigin(x, y, z) end
+    if s.pitch ~= pitch or s.yaw ~= yaw then s.pitch, s.yaw = pitch, yaw t:Set3DRenderSpaceOrientation(pitch, yaw, 0) end
+end
+function DK.Forget3D() seen = {} end
 
 -- Key, /topg solo and the switch in the settings: the lists also while I am not in a group.
 function DK.ToggleSolo()
@@ -324,28 +429,42 @@ local function Matches(cleanName, name)
     return false
 end
 
-local function Locate(name)
-    local first
-    if name == "" then return nil end
+-- Every skill on both bars, read once.
+local function BarSkills()
+    local skills = {}
     for _, cat in ipairs(BARS) do
         for slot = FIRST_SLOT, LAST_SLOT do
             local raw = GetSlotName(slot, cat)
-            if Matches(Clean(raw), name) then
-                local e = { slot = slot, cat = cat, name = zo_strformat("<<1>>", raw), icon = GetSlotTexture(slot, cat) }
-                -- A skill can be on both bars: keep both positions.
-                if first then first.other = e else first = e end
-            end
+            local clean = Clean(raw)
+            if clean ~= "" then skills[#skills + 1] = { slot = slot, cat = cat, raw = raw, clean = clean } end
+        end
+    end
+    return skills
+end
+
+-- skills: what BarSkills gave, for looking up many names in a row.
+local function Locate(name, skills)
+    local first
+    if name == "" then return nil end
+    for _, s in ipairs(skills or BarSkills()) do
+        if Matches(s.clean, name) then
+            local e = { slot = s.slot, cat = s.cat, name = zo_strformat("<<1>>", s.raw), icon = GetSlotTexture(s.slot, s.cat) }
+            -- A skill can be on both bars: keep both positions.
+            if first then first.other = e else first = e end
         end
     end
     return first
 end
 
 local damageNames = {}  -- raw combat log name -> list of step numbers
+local effectNames = {}  -- raw buff name -> list of buff numbers
 
 function DK.Rescan()
-    loc, damageNames = {}, {}
-    for _, b in ipairs(setup.buffs) do if b.name ~= "" then loc[b.name] = Locate(b.name) end end
-    for _, s in ipairs(setup.steps) do if s.name ~= "" then loc[s.name] = Locate(s.name) end end
+    loc, damageNames, effectNames = {}, {}, {}
+    -- The game reports a change of the bars slot by slot, and each report comes here.
+    local skills = BarSkills()
+    for _, b in ipairs(setup.buffs) do if b.name ~= "" and not loc[b.name] then loc[b.name] = Locate(b.name, skills) end end
+    for _, s in ipairs(setup.steps) do if s.name ~= "" and not loc[s.name] then loc[s.name] = Locate(s.name, skills) end end
 end
 
 -- Names of everything on both bars, for the settings menu.
@@ -533,9 +652,18 @@ local function UpdatePopup(now)
         ui.popSub:SetText("")
         return
     end
-    local c = popup.color
-    if (now % 300) < 170 then ui.pop:SetColor(c[1], c[2], c[3], 1) else ui.pop:SetColor(1, 1, 1, 1) end
-    if popup.countTo then ui.popSub:SetText(string.format("%s%.1f s", popup.sub, max(0, popup.countTo - now) / 1000)) end
+    local c, lit = popup.color, (now % 300) < 170
+    if popup.lit ~= lit then
+        popup.lit = lit
+        if lit then ui.pop:SetColor(c[1], c[2], c[3], 1) else ui.pop:SetColor(1, 1, 1, 1) end
+    end
+    if popup.countTo then
+        local tenths = floor(max(0, popup.countTo - now) / 100 + 0.5)
+        if popup.tenths ~= tenths then
+            popup.tenths = tenths
+            ui.popSub:SetText(string.format("%s%.1f s", popup.sub, max(0, popup.countTo - now) / 1000))
+        end
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -563,7 +691,7 @@ local COLOR_WARN  = DK.color.alarm     -- buff running out: red
 local COLOR_BURST = DK.color.ready     -- burst, get ready: yellow
 local COLOR_NOW   = DK.color.now       -- burst, press now: green
 
-local wanted = {}  -- control -> { color, on }
+local wanted = {}  -- control -> the colour its glow has in this frame
 
 -- Flash a skill: its own button if its bar is active, otherwise the weapon swap icon.
 local function WantFlash(where, color, on)
@@ -575,22 +703,24 @@ local function WantFlash(where, color, on)
         control = ZO_ActionBar1WeaponSwap
     end
     if control and not control:IsHidden() then
-        wanted[control] = { color = color, on = on }
+        GlowFor(control)
+        wanted[control] = on and color or nil
         return true
     end
 end
 
+-- Runs at the end of every frame and empties "wanted" for the next one.
 local function ApplyFlashes()
     for control, g in pairs(ui.glow) do
-        if not wanted[control] then g:SetHidden(true) end
-    end
-    for control, w in pairs(wanted) do
-        local g = GlowFor(control)
-        g:SetHidden(not w.on)
-        if w.on then
-            local c = w.color
-            g:SetEdgeColor(c[1], c[2], c[3], 1)
-            g:SetCenterColor(c[1], c[2], c[3], 0.35)
+        local c = wanted[control]
+        wanted[control] = nil
+        if g.lit ~= c then
+            g.lit = c
+            g:SetHidden(c == nil)
+            if c then
+                g:SetEdgeColor(c[1], c[2], c[3], 1)
+                g:SetCenterColor(c[1], c[2], c[3], 0.35)
+            end
         end
     end
 end
@@ -717,12 +847,19 @@ end
 -- Another fallback: the buff itself on the player.
 local function OnEffectChanged(_, change, _, effectName, _, beginTime, endTime)
     if change == EFFECT_RESULT_FADED or (endTime - beginTime) < 4 then return end
-    local clean = Clean(effectName)
-    for i, b in ipairs(setup.buffs) do
-        if Matches(clean, b.name) then
-            state[i].fallbackEnd = endTime * 1000
-            b.known = true
+    effectName = effectName or ""
+    local list = effectNames[effectName]
+    if not list then
+        list = {}
+        local clean = Clean(effectName)
+        for i, b in ipairs(setup.buffs) do
+            if Matches(clean, b.name) then list[#list + 1] = i end
         end
+        effectNames[effectName] = list
+    end
+    for _, i in ipairs(list) do
+        state[i].fallbackEnd = endTime * 1000
+        setup.buffs[i].known = true
     end
 end
 
@@ -742,13 +879,26 @@ end
 
 local ComboRunning      -- defined with the combo code below
 
+local shown, warnsUp = {}, true     -- the warnings of this frame; whether any icon may be visible
+
+local function HideWarns()
+    if not warnsUp then return end
+    warnsUp = false
+    for i, c in ipairs(ui.warn) do
+        c:SetHidden(true)
+        c.shownFor = nil
+        if state[i] then state[i].shownAt = nil end
+    end
+end
+
 local function UpdateUptime(now, flashOn)
-    local shown = {}
     local testing = DK.testUntil and now < DK.testUntil
     local allowed = DK.sv.uptime and not IsUnitDead("player")
         and (IsUnitInCombat("player") or not DK.sv.combatOnly)
     -- Nothing may distract from the burst; the warnings are back with the last press.
     if DK.sv.comboQuiet and ComboRunning(now) then allowed = false end
+    if not testing and not allowed then HideWarns() return end
+    for n = #shown, 1, -1 do shown[n] = nil end
     for i, b in ipairs(setup.buffs) do
         local st, active = state[i], false
         if b.on and loc[b.name] then
@@ -766,7 +916,7 @@ local function UpdateUptime(now, flashOn)
             end
             shown[#shown + 1] = i
             WantFlash(Where(b.name), COLOR_WARN, flashOn)
-        else
+        elseif st.shownAt or ui.warn[i].shownFor then
             st.shownAt = nil
             ui.warn[i]:SetHidden(true)
             ui.warn[i].shownFor = nil
@@ -774,21 +924,31 @@ local function UpdateUptime(now, flashOn)
     end
 
     local size, gap = DK.sv.iconSize, 40
+    if #shown > 0 then warnsUp = true end
     for n, i in ipairs(shown) do
         local c, where = ui.warn[i], Where(setup.buffs[i].name)
         -- Pop: starts oversized and snaps to normal size, then keeps pulsing.
         local age = now - state[i].shownAt
         local scale = age < 180 and (1.7 - 0.7 * age / 180) or (1 + 0.06 * math.sin(age / 70))
         c:SetDimensions(size * scale, size * scale)
-        c:ClearAnchors()
-        c:SetAnchor(CENTER, ui.warnWin, CENTER, (n - (#shown + 1) / 2) * (size + gap), -20)
+        local x = (n - (#shown + 1) / 2) * (size + gap)
+        if c.placedAt ~= x then
+            c.placedAt = x
+            c:ClearAnchors()
+            c:SetAnchor(CENTER, ui.warnWin, CENTER, x, -20)
+        end
         if c.shownFor ~= where or c.shownBar ~= GetActiveHotbarCategory() then
             c.shownFor, c.shownBar = where, GetActiveHotbarCategory()
             c.icon:SetTexture(where.icon)
             c.border:SetCenterColor(0, 0, 0, 0.6)
             c.key:SetText(KeyText(where))
         end
-        if flashOn then c.border:SetEdgeColor(COLOR_WARN[1], COLOR_WARN[2], COLOR_WARN[3], 1) else c.border:SetEdgeColor(1, 1, 1, 1) end
+        local r, g, b = 1, 1, 1
+        if flashOn then r, g, b = COLOR_WARN[1], COLOR_WARN[2], COLOR_WARN[3] end
+        if c.edgeR ~= r or c.edgeG ~= g or c.edgeB ~= b then
+            c.edgeR, c.edgeG, c.edgeB = r, g, b
+            c.border:SetEdgeColor(r, g, b, 1)
+        end
         c:SetHidden(false)
     end
 end
@@ -1219,7 +1379,6 @@ local function OnUpdate()
         return
     end
     local flashOn = (now * DK.sv.flashHz / 1000) % 1 < 0.6
-    wanted = {}
     UpdatePopup(now)
     local cat = GetActiveHotbarCategory()
     local dead = IsUnitDead("player")
@@ -1227,10 +1386,9 @@ local function OnUpdate()
         UpdateUptime(now, flashOn)
         UpdateBurst(now, flashOn)      -- after uptime, so burst wins on a shared button
     else                               -- dead, or werewolf, siege, volendrung ...
-        for _, c in pairs(ui.warn) do c:SetHidden(true) c.shownFor = nil end
-        for _, st in pairs(state) do
-            st.shownAt = nil
-            if dead then st.castAt, st.fallbackEnd = nil, nil end      -- buffs are gone
+        HideWarns()
+        if dead then
+            for _, st in pairs(state) do st.castAt, st.fallbackEnd = nil, nil end      -- buffs are gone
         end
         -- I cannot press any more, but a called burst always runs out: its bar stays until the hit.
         -- A combo I started alone just ends.
@@ -1262,13 +1420,14 @@ function DK.SetMoving(on)
         c.shownFor = nil
         if show then
             c:SetDimensions(DK.sv.iconSize, DK.sv.iconSize)
+            c.placedAt = nil
             c:ClearAnchors()
             c:SetAnchor(CENTER, ui.warnWin, CENTER, (i - 2.5) * (DK.sv.iconSize + 40), -20)
             c.icon:SetTexture(l.icon)
             c.key:SetText(KeyText(l))
         end
     end
-    wanted = {}
+    warnsUp = true      -- the icons were shown for dragging: the next frame hides them again
     ApplyFlashes()
     combo, popup, textUntil = nil, nil, 0
     ClearText()
@@ -1556,6 +1715,8 @@ local function FirstVisit()
 end
 
 local function OnActivated()
+    DK.worldsUntil = Now() + 10000
+    DK.Forget3D()
     FirstVisit()
     DK.Rescan()
     DK.RestoreLeader()
@@ -1572,8 +1733,11 @@ end
 -- respawn somewhere else, another instance - the game moves the ground that all of this is measured
 -- from, and HarvestMap and RdK Group Tool both put their window back in place after each one.
 -- This addon did not, and its beams were gone until /reloadui. So every one of these windows is
--- put back to the zero point, has its 3D space and is shown: on every frame, which costs nothing.
+-- put back to the zero point, has its 3D space and is shown: on every frame for ten seconds after
+-- a loading screen, and twice a second at all other times in case the game moved them without one.
 DK.worlds = {}
+DK.worldsUntil = 0
+local worldsAt = -1e9
 function DK.NewWorld(name)
     local w = WINDOW_MANAGER:CreateTopLevelWindow(name)
     w:Create3DRenderSpace()
@@ -1581,9 +1745,11 @@ function DK.NewWorld(name)
     return w
 end
 
-function DK.KeepWorlds()
+function DK.KeepWorlds(now)
+    if now > DK.worldsUntil and now - worldsAt < 500 then return end
+    worldsAt = now
     for _, w in ipairs(DK.worlds) do
-        if not w:Has3DRenderSpace() then w:Create3DRenderSpace() end
+        if not w:Has3DRenderSpace() then w:Create3DRenderSpace() DK.Forget3D() end
         w:Set3DRenderSpaceOrigin(0, 0, 0)
         w:SetHidden(false)
     end

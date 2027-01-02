@@ -26,6 +26,7 @@ local done = {}                         -- sender:id -> the last complete messag
 local lost = {}                         -- settings that could not get a number of their own (see DK.ShareControl)
 local pending                           -- settings that wait for the end of my combo
 local known, due, nextLook = {}, {}, 0  -- who is in my group, and who joined and gets their preset
+local alone = false                     -- everything here was emptied after I left the group
 local nextId = 0
 
 local function Me() return GetUnitDisplayName("player") end
@@ -538,12 +539,16 @@ function DK.UpdatePresets(now)
         end
     end
     if not Protocol() then return end
-    if not IsUnitGrouped("player") then
-        if #jobs > 0 or next(state) then jobs, state = {}, {} end
-        known, due, boxes, done = {}, {}, {}, {}
+    if not DK.grouped then
+        if not alone then
+            alone = true
+            jobs, state, known, due, boxes, done = {}, {}, {}, {}, {}, {}
+        end
         return
     end
-    if IsUnitInCombat("player") then
+    alone = false
+    if #jobs == 0 and now < nextLook then return end    -- nothing is being sent: the next look comes soon enough
+    if DK.fighting then
         for _, job in ipairs(jobs) do job.deadline = nil end
         return
     end

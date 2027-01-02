@@ -63,6 +63,10 @@ local opts = {}                 -- leader's name -> { ring = true or false, radi
 local optSent                   -- the number my group last heard; nil: nothing yet
 local optQueued                 -- { since, code }: that message waits in LibGroupBroadcast
 local shown                     -- where the beam is drawn right now: { x, y, z }
+local CAMERA = DK.name .. "AimCamera"
+local out = {}                  -- LibGroupBroadcast packs a message at once and does not keep the table
+local myLook = {}               -- how my own beam looks, for Draw
+local groundTag, groundAt, groundFor = nil, -1e9, nil      -- who stands nearest to the beam, and since when
 local drawnAt = 0
 
 local function NewTexture(file)
@@ -80,7 +84,7 @@ function DK.BuildAim()
     world:SetDrawTier(DT_LOW)
     world:SetDrawLayer(DL_BACKGROUND)
     world:SetDrawLevel(0)
-    camera = DK.NewWorld(DK.name .. "AimCamera")
+    camera = DK.NewWorld(CAMERA)
     beam, core = NewTexture("beam.dds"), NewTexture("beam.dds")
     ring = { NewTexture("ring.dds"), NewTexture("ring.dds") }
     DK.ui.aimBeam, DK.ui.aimCore, DK.ui.aimRing = beam, core, ring
@@ -187,7 +191,7 @@ end
 local function AimPoint()
     local _, wx, wy, wz = GetUnitRawWorldPosition("player")
     local px, py, pz = WorldPositionToGuiRender3DPosition(wx, wy, wz)
-    Set3DRenderSpaceToCurrentCamera(camera:GetName())
+    Set3DRenderSpaceToCurrentCamera(CAMERA)
     local ox, oy, oz = camera:Get3DRenderSpaceOrigin()
     local fx, fy, fz = camera:Get3DRenderSpaceForward()
     local far = DK.sv.aimRange
@@ -213,7 +217,7 @@ end
 -- where it first stood. The third: "look" (where I look) or "me" (on me).
 local function Wanted(now)
     if preview > now then return preview, false, "look" end
-    if IsUnitGrouped("player") and not DK.IsLeader() then keyUntil, burst, auto.ends = 0, nil, 0 return nil end
+    if DK.grouped and not DK.IsLeader() then keyUntil, burst, auto.ends = 0, nil, 0 return nil end
     local sv = DK.sv
     if keyUntil > now then return keyUntil, keyFixed and not keyDownAt, sv.aimPlaceKey end
     -- A set pulls to the place where it triggered and a skill lands where it was cast, so there the
@@ -231,8 +235,9 @@ local function Wanted(now)
     return ends, false, sv.aimPlaceBurst
 end
 
+-- Only asked from the frame's update.
 local function CanSend()
-    return protocol ~= nil and IsUnitGrouped("player") and DK.IsLeader() and not (protocol.IsEnabled and not protocol:IsEnabled())
+    return protocol ~= nil and DK.grouped and DK.IsLeader() and not (protocol.IsEnabled and not protocol:IsEnabled())
 end
 
 local function Color15(c)
@@ -240,7 +245,8 @@ local function Color15(c)
 end
 
 -- The group hears where the beam stands when it appears, when it has moved and when it goes early.
--- The message says how long the beam still stays, so it is written again every frame while it waits.
+-- The message says how long the beam still stays, so it is written again while it waits: whenever
+-- what would go out (the place to 25 cm, the time to a tenth of a second) is no longer the same.
 local function Share(now, ends)
     if queued and (DK.sentNow or now - queued.since > 3000) then
         sent, queued = queued.what, nil
@@ -253,17 +259,25 @@ local function Share(now, ends)
         if not (queued or moved) then return end
         local left = ends - now - GetLatency()
         if left < 100 then queued = nil return end
-        local ok = protocol:Send({ x = mine.x, y = mine.y, z = mine.z, left = left, color = Color15(sv.aimColor),
-                                   width = floor(sv.aimWidth * 4 + 0.5), height = floor(sv.aimHeight / 5 + 0.5) })
-        if ok then
+        local color, width, height = Color15(sv.aimColor), floor(sv.aimWidth * 4 + 0.5), floor(sv.aimHeight / 5 + 0.5)
+        local bx, by, bz, bl = floor(mine.x / 25 + 0.5), floor(mine.y / 25 + 0.5), floor(mine.z / 25 + 0.5), floor(left / 100 + 0.5)
+        local q = queued
+        -- Written again twice a second all the same: a broadcast the game refused is lost otherwise.
+        if q and not DK.rewrite and q.bx == bx and q.by == by and q.bz == bz and q.bl == bl
+            and q.color == color and q.width == width and q.height == height and now - q.wrote < 500 then return end
+        out.x, out.y, out.z, out.left, out.color, out.width, out.height = mine.x, mine.y, mine.z, left, color, width, height
+        if protocol:Send(out) then
             queued = queued or { since = now }
             queued.what = { x = mine.x, y = mine.y, z = mine.z, ends = ends }
+            queued.bx, queued.by, queued.bz, queued.bl, queued.color, queued.width, queued.height = bx, by, bz, bl, color, width, height
+            queued.wrote = now
         end
     elseif sent and not sent.off and now < sent.ends - 300 or queued and queued.what.off then
         -- Switched off before the time the group was told.
-        if protocol:Send({ x = 0, y = 0, z = 0, left = 0, color = 0, width = 2, height = 2 }) then
+        out.x, out.y, out.z, out.left, out.color, out.width, out.height = 0, 0, 0, 0, 0, 2, 2
+        if protocol:Send(out) then
             queued = queued or { since = now }
-            queued.what = { off = true, x = 0, z = 0, ends = 0 }
+            queued.what, queued.bx = { off = true, x = 0, z = 0, ends = 0 }, nil
         end
     elseif sent and now >= sent.ends then
         sent = nil
@@ -290,11 +304,13 @@ local function ShareOptions(now)
     local y = 25 * ((sv.stackColorIn and 1 or 0) + (sv.stackColorOut and 2 or 0))
     local width = 2 + (sv.aimThrough and 0 or 1) + (sv.aimPulse and 0 or 2) + (sv.aimCore and 0 or 4)
     local height = 2 + floor((100 - sv.aimAlpha) / 5 + 0.5)
-    local code = ring .. ":" .. x .. ":" .. y .. ":" .. z .. ":" .. width .. ":" .. height
-    if code == optSent then return end
-    if protocol:Send({ x = x, y = y, z = z, left = 0, color = ring, width = width, height = height }) then
+    -- All of it in one number, to see whether anything changed.
+    local code = ring + 256 * (x / 25 + 32768 * (z / 25 + 32768 * (y / 25 + 4 * (width - 2 + 8 * (height - 2)))))
+    if code == optSent or (optQueued and optQueued.code == code and now - optQueued.wrote < 500 and not DK.rewrite) then return end
+    out.x, out.y, out.z, out.left, out.color, out.width, out.height = x, y, z, 0, ring, width, height
+    if protocol:Send(out) then
         optQueued = optQueued or { since = now }
-        optQueued.code = code
+        optQueued.code, optQueued.wrote = code, now
     end
 end
 
@@ -334,29 +350,34 @@ end
 local function Hide()
     if not shown then return end
     shown = nil
-    beam:SetHidden(true)
-    core:SetHidden(true)
-    for _, t in ipairs(ring) do t:SetHidden(true) end
+    DK.Show3D(beam, false)
+    DK.Show3D(core, false)
+    for _, t in ipairs(ring) do DK.Show3D(t, false) end
 end
 DK.HideAim = Hide
 
 -- How high the ground is at a place. The game does not tell an addon the height of the ground, only
 -- where players stand: so it is the height of the feet of whoever stands nearest to the place, me or
--- a group member, within reach (cm). If nobody does, the height the leader stood at (y).
-local function GroundY(x, z, y, reach)
-    local best, nearest = y, reach * reach
-    local function Try(tag)
-        local _, ux, uy, uz = GetUnitRawWorldPosition(tag)
-        if not ux or (ux == 0 and uz == 0) then return end
+-- a group member, within reach (cm). If nobody does, the height the leader stood at.
+-- This finds who that is; nil if nobody is within reach.
+local function NearestTag(x, z, reach)
+    local best, nearest = nil, reach * reach
+    local _, ux, _, uz = GetUnitRawWorldPosition("player")
+    if ux and not (ux == 0 and uz == 0) then
         local d = (ux - x) ^ 2 + (uz - z) ^ 2
-        if d <= nearest then best, nearest = uy, d end
+        if d <= nearest then best, nearest = "player", d end
     end
-    Try("player")
     if IsUnitGrouped("player") then
         local zone = GetUnitZoneIndex("player")
         for i = 1, GetGroupSize() do
             local tag = GetGroupUnitTagByIndex(i)
-            if tag and IsUnitOnline(tag) and GetUnitZoneIndex(tag) == zone then Try(tag) end
+            if tag and IsUnitOnline(tag) and GetUnitZoneIndex(tag) == zone then
+                _, ux, _, uz = GetUnitRawWorldPosition(tag)
+                if ux and not (ux == 0 and uz == 0) then
+                    local d = (ux - x) ^ 2 + (uz - z) ^ 2
+                    if d <= nearest then best, nearest = tag, d end
+                end
+            end
         end
     end
     return best
@@ -367,10 +388,23 @@ end
 local function Draw(now, at, color, width, height, withRing, radius, look)
     local step = min(1, max(0, now - drawnAt) / 120)
     drawnAt = now
-    local ground = GroundY(at.x, at.z, at.y, max(800, radius * 150))
+    -- Who stands nearest is looked up ten times a second (at once for a new place); how high that
+    -- player stands is read in every frame, so that the height stays smooth.
+    if at ~= groundFor or not shown or now - groundAt >= 100 then
+        groundTag, groundAt, groundFor = NearestTag(at.x, at.z, max(800, radius * 150)), now, at
+    end
+    local ground = at.y
+    if groundTag then
+        local _, ux, uy, uz = GetUnitRawWorldPosition(groundTag)
+        if ux and not (ux == 0 and uz == 0) then ground = uy end
+    end
     if not shown then shown = { x = at.x, y = ground, z = at.z }
     else
         shown.x, shown.y, shown.z = shown.x + (at.x - shown.x) * step, shown.y + (ground - shown.y) * step, shown.z + (at.z - shown.z) * step
+        -- Arrived: it stands still, and nothing has to be told to the game any more.
+        if abs(at.x - shown.x) < 0.001 then shown.x = at.x end
+        if abs(ground - shown.y) < 0.001 then shown.y = ground end
+        if abs(at.z - shown.z) < 0.001 then shown.z = at.z end
     end
     local x, y, z = WorldPositionToGuiRender3DPosition(shown.x, shown.y, shown.z)
     local heading = GetPlayerCameraHeading()
@@ -382,21 +416,24 @@ local function Draw(now, at, color, width, height, withRing, radius, look)
     -- It pulses, so that it is found at once.
     local pulse = (not look or look.pulse) and 0.75 + 0.25 * math.sin(now / 130) or 1
     pulse = pulse * (look and look.alpha or 100) / 100
-    for n, t in ipairs({ beam, core }) do
-        t:Set3DLocalDimensions(n == 1 and width or width * 0.3, height + deep)
-        t:Set3DRenderSpaceOrigin(x, y + (height - deep) / 2, z)
-        t:Set3DRenderSpaceOrientation(0, heading, 0)
-        t:Set3DRenderSpaceUsesDepthBuffer(not through)
-        if n == 1 then t:SetColor(color[1], color[2], color[3], pulse) else t:SetColor(1, 1, 1, 0.55 * pulse) end
-        t:SetHidden(n == 2 and look ~= nil and not look.core)
+    -- Each picture is only told what is new: its size and look change with a setting, its place
+    -- while the beam moves, its turn while my camera turns.
+    DK.Look3D(beam, width, height + deep, color[1], color[2], color[3], pulse, not through)
+    DK.Place3D(beam, x, y + (height - deep) / 2, z, 0, heading)
+    DK.Show3D(beam, true)
+    local withCore = look == nil or look.core
+    if withCore then
+        DK.Look3D(core, width * 0.3, height + deep, 1, 1, 1, 0.55 * pulse, not through)
+        DK.Place3D(core, x, y + (height - deep) / 2, z, 0, heading)
     end
+    DK.Show3D(core, withCore)
     local size = radius * 2
     for n, t in ipairs(ring) do
-        t:Set3DLocalDimensions(size, size)
-        t:Set3DRenderSpaceOrigin(x, y + LIFT, z)
-        t:Set3DRenderSpaceOrientation(n == 1 and -HALF_PI or HALF_PI, 0, 0)
-        t:SetColor(color[1], color[2], color[3], 1)
-        t:SetHidden(not withRing)
+        if withRing then
+            DK.Look3D(t, size, size, color[1], color[2], color[3], 1)
+            DK.Place3D(t, x, y + LIFT, z, n == 1 and -HALF_PI or HALF_PI, 0)
+        end
+        DK.Show3D(t, withRing)
     end
 end
 
@@ -468,16 +505,17 @@ function DK.UpdateAim(now)
     ShareOptions(now)
 
     if mine then
-        Draw(now, mine, sv.aimColor, sv.aimWidth, sv.aimHeight, sv.aimRing, sv.aimRadius,
-            { through = sv.aimThrough, pulse = sv.aimPulse, core = sv.aimCore, alpha = sv.aimAlpha })
+        myLook.through, myLook.pulse, myLook.core, myLook.alpha = sv.aimThrough, sv.aimPulse, sv.aimCore, sv.aimAlpha
+        Draw(now, mine, sv.aimColor, sv.aimWidth, sv.aimHeight, sv.aimRing, sv.aimRadius, myLook)
         return
     end
     -- As a member: the beam of my burst leader.
-    local leader = sv.aimSee and not DK.moving and IsUnitGrouped("player") and DK.LeaderTag()
-    local t = leader and not AreUnitsEqual(leader, "player") and told[GetUnitDisplayName(leader)]
-    if t and now < t.ends and GetUnitZoneIndex(leader) == GetUnitZoneIndex("player") then
+    local leader = sv.aimSee and not DK.moving and DK.grouped and not DK.IsLeader() and DK.LeaderTag()
+    local name = leader and GetUnitDisplayName(leader)
+    local t = name and told[name]
+    if t and now < t.ends and DK.leaderHere then
         -- A leader on 2.23.0 says nothing about the ring: then it is as wide as that version draws it.
-        local o = opts[GetUnitDisplayName(leader)]
+        local o = opts[name]
         local radius = o and o.radius or max(3, t.width * 3) / 2
         -- I stand inside the ring: for me the beam and the ring are green, I am in the target.
         local _, mx, _, mz = GetUnitRawWorldPosition("player")
