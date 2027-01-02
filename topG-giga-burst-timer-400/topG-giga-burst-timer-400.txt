@@ -1,7 +1,7 @@
 ## Title: |c28D75AtopG-giga|r|cFFC832-burst-timer-400|r
 ## Author: @RDH
-## Version: 2.28.0
-## AddOnVersion: 2280
+## Version: 2.30.0
+## AddOnVersion: 2300
 ## APIVersion: 101051
 ## SavedVariables: DKPerfect_SV
 ## DependsOn: LibAddonMenu-2.0>=38 LibGroupBroadcast>=95 LibDebugLogger SuperStar>=80000

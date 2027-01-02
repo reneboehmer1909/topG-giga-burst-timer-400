@@ -107,13 +107,11 @@ end
 
 function DK.BuildArea()
     -- A top level window with a 3D render space and nothing else, like the one of the leader's beam.
-    world = WM:CreateTopLevelWindow(DK.name .. "AreaWorld")
-    world:Create3DRenderSpace()
+    world = DK.NewWorld(DK.name .. "AreaWorld")
     world:SetDrawTier(DT_LOW)
     world:SetDrawLayer(DL_BACKGROUND)
     world:SetDrawLevel(0)
-    camera = WM:CreateTopLevelWindow(DK.name .. "AreaCamera")
-    camera:Create3DRenderSpace()
+    camera = DK.NewWorld(DK.name .. "AreaCamera")
     DK.ui.areaFrames = frames
     stackRing = { NewTexture("ring.dds"), NewTexture("ring.dds") }
     DK.ui.stackRing = stackRing
@@ -238,6 +236,39 @@ local function Follow(f, now)
     end
 end
 
+-- The middle of the area of a skill I use in this moment, as a world position; nil if the skill has
+-- no area. A circle around me: where I stand. A rectangle in front of me: its middle. A circle I aim:
+-- where my crosshair meets the ground, at most as far as the skill reaches (an estimate, as for the frame).
+function DK.AreaCenter(id)
+    local area = DK.AreaOf(id)
+    if not area then return nil end
+    local _, wx, wy, wz = GetUnitRawWorldPosition("player")
+    local px, py, pz = WorldPositionToGuiRender3DPosition(wx, wy, wz)
+    Set3DRenderSpaceToCurrentCamera(camera:GetName())
+    local ox, oy, oz = camera:Get3DRenderSpaceOrigin()
+    local fx, fy, fz = camera:Get3DRenderSpaceForward()
+    local flat = sqrt(fx * fx + fz * fz)
+    local hx, hz = 0, 1
+    if flat > 0.001 then hx, hz = fx / flat, fz / flat end
+    local cx, cz = px, pz
+    if area.kind == "box" then
+        cx, cz = px + hx * area.radius / 2, pz + hz * area.radius / 2
+    elseif area.kind == "aim" then
+        local far = area.range
+        if fy < -0.02 then
+            local t = (py - oy) / fy
+            cx, cz = ox + fx * t, oz + fz * t
+            local dx, dz = cx - px, cz - pz
+            local d = sqrt(dx * dx + dz * dz)
+            if d > far and d > 0 then cx, cz = px + dx / d * far, pz + dz / d * far end
+        else
+            cx, cz = px + hx * far, pz + hz * far
+        end
+    end
+    local x, _, z = GuiRender3DPositionToWorldPosition(cx, py, cz)
+    return x, wy, z
+end
+
 -- I used a skill: if its switch is on, its area gets a frame - for as long as the skill lasts, or
 -- for the fixed seconds set in the menu.
 function DK.OnAreaCast(_, slot)
@@ -284,6 +315,9 @@ local function OnStack(tag, data)
     stackTold[GetUnitDisplayName(tag)] = data.radius > 0 and data.radius or nil
 end
 DK.OnStackData = OnStack
+
+-- Someone came out of a loading screen or reloaded: they have to hear about my ring again.
+function DK.StackAgain() stackSent = nil end
 
 -- As leader: tell the group when the ring is switched, when its radius changes and when someone joins.
 local function ShareStack(now)

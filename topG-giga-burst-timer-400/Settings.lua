@@ -269,8 +269,12 @@ function DK.BuildSettings()
     -- in when the menu is shown: row 1 is the first such skill, and so on.
     -- The beam where the burst leader looks
     local function Place(key, what)
-        return { type = "dropdown", name = "Where it stands: " .. what, choices = { "Where I look", "On me" }, choicesValues = { "look", "me" },
-                 tooltip = "\"Where I look\": on the ground where your crosshair points. \"On me\": on you, and it moves with you - a mark to stack on.",
+        return { type = "dropdown", name = "Where it stands: " .. what, choices = { "Where I look", "On me", "In the middle of my skill's area" }, choicesValues = { "look", "me", "area" },
+                 tooltip = "\"Where I look\": on the ground where your crosshair points. \"On me\": on you, and it moves with you - a mark to stack on. "
+                     .. "\"In the middle of my skill's area\": exactly in the middle of the area of your skill - of the skill that put the beam up, "
+                     .. "or of the last skill with an area you used, for as long as that one lasts. For a circle around you that is where you stood, "
+                     .. "for a rectangle in front of you its middle, and for a skill you aim with the crosshair the place where it was put (an estimate on a slope). "
+                     .. "If there is no such skill, the beam stands where you look.",
                  default = def[key], getFunc = function() return sv[key] end, setFunc = function(v) sv[key] = v end }
     end
     local aimMenu = {

@@ -360,6 +360,7 @@ function DK.OnGroupData(tag, data)
             if iClaimed and CanSend() then outbox.claim = { kind = CLAIM, id = 0, copies = 2, ends = Now() + 8000 } end
             styleSent = {}                          -- and needs the look of my calls again
             DK.AimAgain()
+            DK.StackAgain()
         end
         return
     end
@@ -446,8 +447,7 @@ local function NewWorldTexture(file, usesDepth)
 end
 
 local function BuildBeacon()
-    world = WM:CreateTopLevelWindow(DK.name .. "World")
-    world:Create3DRenderSpace()
+    world = DK.NewWorld(DK.name .. "World")
     world:SetDrawTier(DT_LOW)
     world:SetDrawLayer(DL_BACKGROUND)
     world:SetDrawLevel(0)
@@ -510,6 +510,7 @@ function DK.GroupStatus()
 end
 
 function DK.UpdateGroup(now)
+    DK.KeepWorlds()
     if protocol then UpdateOutbox(now) end
     -- One broadcast holds 32 bytes: a part of a plan or build and the small messages take turns.
     local busy = outbox.burst ~= nil or outbox.claim ~= nil

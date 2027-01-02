@@ -41,6 +41,7 @@ local keyFixed = false          -- put down with the key: it stays where it is
 local keyDownAt, keyWasOn       -- while the key is held: since when, and whether the beam was on before
 local HOLD_MS = 350             -- holding the key longer than this is aiming, shorter is a tap
 local auto = { ends = 0, place = "look" }   -- one of my sets or skills triggered the beam: on until then, and where
+local lastArea                  -- the middle of the area of the last skill with an area I used: { x, y, z, ends }
 local lastSet = {}              -- ability -> when that set last triggered
 local burstLine = 1             -- whether my last called burst was burst 1 or 2
 local skills, skillsAt = nil, -1e9
@@ -75,17 +76,22 @@ local function NewTexture(file)
 end
 
 function DK.BuildAim()
-    world = WM:CreateTopLevelWindow(DK.name .. "AimWorld")
-    world:Create3DRenderSpace()
+    world = DK.NewWorld(DK.name .. "AimWorld")
     world:SetDrawTier(DT_LOW)
     world:SetDrawLayer(DL_BACKGROUND)
     world:SetDrawLevel(0)
-    camera = WM:CreateTopLevelWindow(DK.name .. "AimCamera")
-    camera:Create3DRenderSpace()
+    camera = DK.NewWorld(DK.name .. "AimCamera")
     beam, core = NewTexture("beam.dds"), NewTexture("beam.dds")
     ring = { NewTexture("ring.dds"), NewTexture("ring.dds") }
     DK.ui.aimBeam, DK.ui.aimCore, DK.ui.aimRing = beam, core, ring
-    EM:RegisterForEvent(DK.name .. "Aim", EVENT_PLAYER_ACTIVATED, function() told, opts, shown = {}, {}, nil end)
+    -- After a loading screen a beam I was told about may be gone or somewhere else: it is taken
+    -- down, and the leader tells it again because my addon asks who leads. What the leader chose
+    -- for the look is kept.
+    EM:RegisterForEvent(DK.name .. "Aim", EVENT_PLAYER_ACTIVATED, function()
+        told = {}
+        shown = shown or {}
+        DK.HideAim()
+    end)
     for key, id in pairs({ AimDC = CONVERGENCE, AimRoA = AGONY }) do
         EM:RegisterForEvent(DK.name .. key, EVENT_COMBAT_EVENT, DK.OnOwnSet)
         EM:AddFilterForEvent(DK.name .. key, EVENT_COMBAT_EVENT, REGISTER_FILTER_ABILITY_ID, id,
@@ -95,11 +101,19 @@ function DK.BuildAim()
 end
 
 -- One of my sets or skills puts the beam up for secs seconds. place: "look" (where I look in this
--- moment; it stays there) or "me" (on me; it moves with me).
-local function Fire(secs, place)
+-- moment; it stays there), "me" (on me; it moves with me) or "area" (the middle of the area of the
+-- skill; spot is that place if the skill that triggered has an area).
+local function Fire(secs, place, spot)
     if IsUnitGrouped("player") and not DK.IsLeader() then return end
-    auto.ends, auto.place = GetGameTimeMilliseconds() + secs * 1000, place
+    auto.ends, auto.place, auto.spot = GetGameTimeMilliseconds() + secs * 1000, place, spot
     mine = nil
+end
+
+-- The place for "area": the middle of the area of the skill that triggered, else of the last skill
+-- with an area I used, as long as that one runs. nil: there is none, then it is where I look.
+local function AreaSpot(now)
+    if auto.spot and auto.ends > now then return auto.spot end
+    if lastArea and now < lastArea.ends then return lastArea end
 end
 
 -- One of my own sets triggered: Dark Convergence or Rush of Agony.
@@ -147,17 +161,26 @@ end
 function DK.OnAimSkill(_, slot)
     if not slot or slot < FIRST_SLOT or slot > LAST_SLOT then return end
     local sv = DK.sv
-    if not sv.aimSkills or next(sv.aimSkills) == nil then return end
     local cat = GetActiveHotbarCategory()
+    local id = DK.SlotAbilityId(slot, cat) or 0
+    local ms = id > 0 and GetAbilityDuration(id) or 0
+    -- Every skill with an area I use is remembered with the middle of its area, for as long as it
+    -- lasts: that is where a beam goes that is set to stand in the middle of my skill's area.
+    local spot
+    local x, y, z = DK.AreaCenter(id)
+    if x then
+        spot = { x = x, y = y, z = z, ends = GetGameTimeMilliseconds() + (ms > 0 and min(ms, 60000) or 4000) }
+        lastArea = spot
+    end
+    if not sv.aimSkills or next(sv.aimSkills) == nil then return end
     local name = SlotName(slot, cat)
     if not name or not sv.aimSkills[name] then return end
     local secs = sv.aimSkillSecs
     if secs <= 0 then
         -- As long as the skill lasts; a skill without a duration gets 3 seconds.
-        local ms = GetAbilityDuration(DK.SlotAbilityId(slot, cat) or 0) or 0
         secs = ms > 0 and min(30, max(2, ms / 1000)) or 3
     end
-    Fire(secs, sv.aimPlaceSkill)
+    Fire(secs, sv.aimPlaceSkill, sv.aimPlaceSkill == "area" and spot or nil)
 end
 
 -- The place on the ground I look at, as a world position.
@@ -247,8 +270,9 @@ local function Share(now, ends)
     end
 end
 
--- Someone is new in the group or has reloaded: they have to hear about my ring.
-function DK.AimAgain() optSent = nil end
+-- Someone is new in the group, came out of a loading screen or has reloaded: they have to hear about
+-- my ring, and about a beam that is up right now.
+function DK.AimAgain() optSent, sent = nil, nil end
 
 -- The group hears the radius of my ring and whether it is shown: once, when that changes and when
 -- someone new has to know.
@@ -314,6 +338,7 @@ local function Hide()
     core:SetHidden(true)
     for _, t in ipairs(ring) do t:SetHidden(true) end
 end
+DK.HideAim = Hide
 
 -- How high the ground is at a place. The game does not tell an addon the height of the ground, only
 -- where players stand: so it is the height of the feet of whoever stands nearest to the place, me or
@@ -425,6 +450,11 @@ function DK.UpdateAim(now)
             local _, x, y, z = GetUnitRawWorldPosition("player")
             mine = mine or {}
             mine.x, mine.y, mine.z = x, y, z
+        elseif place == "area" and AreaSpot(now) then
+            -- In the middle of my skill's area: it stands there.
+            local spot = AreaSpot(now)
+            mine = mine or {}
+            mine.x, mine.y, mine.z = spot.x, spot.y, spot.z
         -- While the key is held the beam is being aimed: it follows my view whatever is set.
         elseif not mine or keyDownAt or (sv.aimFollow and not fixed) then
             local x, y, z = AimPoint()

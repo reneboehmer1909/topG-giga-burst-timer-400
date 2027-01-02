@@ -7,7 +7,7 @@
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
 -- build is the AddOnVersion of the manifest: the number the group compares to tell who has a newer version.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.28.0", build = 2280,
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.30.0", build = 2300,
     url = "https://github.com/reneboehmer1909/topG-giga-burst-timer-400/releases/latest" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
@@ -166,7 +166,7 @@ DK.defaults = {
     aimOn2 = true,        -- the beam when I call burst 2 (aimOn is burst 1)
     aimSkills = {},       -- skill name -> true: using it puts the beam up
     aimSkillSecs = 0,     -- for this many seconds; 0 = as long as the skill lasts
-    aimPlaceBurst = "look", aimPlaceSet = "look", aimPlaceSkill = "look", aimPlaceKey = "look",   -- "look" or "me"
+    aimPlaceBurst = "look", aimPlaceSet = "look", aimPlaceSkill = "look", aimPlaceKey = "look",   -- "look", "me" or "area"
     callText1 = "",       -- as burst leader: the big text my group gets for burst 1 and 2 ("" = the standard text)
     callText2 = "",       -- the colors are callColor1 and callColor2, { r, g, b }, nil = the standard color
     ultBar = "auto",      -- auto | front | back: the ultimate the group sees
@@ -1557,6 +1557,28 @@ local function OnActivated()
     if not greeted then
         greeted = true
         zo_callLater(Greet, 4000)
+    end
+end
+
+-- The windows that hold what is drawn in the 3D world (beams, rings, frames). A picture in such a
+-- window is placed relative to the window's own place in the world. After a loading screen - a
+-- respawn somewhere else, another instance - the game moves the ground that all of this is measured
+-- from, and HarvestMap and RdK Group Tool both put their window back in place after each one.
+-- This addon did not, and its beams were gone until /reloadui. So every one of these windows is
+-- put back to the zero point, has its 3D space and is shown: on every frame, which costs nothing.
+DK.worlds = {}
+function DK.NewWorld(name)
+    local w = WINDOW_MANAGER:CreateTopLevelWindow(name)
+    w:Create3DRenderSpace()
+    DK.worlds[#DK.worlds + 1] = w
+    return w
+end
+
+function DK.KeepWorlds()
+    for _, w in ipairs(DK.worlds) do
+        if not w:Has3DRenderSpace() then w:Create3DRenderSpace() end
+        w:Set3DRenderSpaceOrigin(0, 0, 0)
+        w:SetHidden(false)
     end
 end
 
