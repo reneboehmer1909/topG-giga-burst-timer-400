@@ -424,6 +424,7 @@ function DK.BuildSettings()
             .. "Nothing shown although it should be? Type /topg check and the chat lists what is seen and told.", "ccList"),
         Check("Show synergy cooldowns", "A player can take the same synergy only once every 20 seconds. One row for you and for each member whose addon tells: "
             .. "the icons of the synergies that are on cooldown, each with the seconds left. A synergy that is ready again is not shown. "
+            .. "The icon is the one of the skill that gives the synergy (the talons, the orb ...). "
             .. "Members need version 2.20.0 or newer to be listed.", "synShow"),
         Check("Share my ultimate, combo and crowd control", "Also your potion and synergy cooldowns, your stamina and your magicka. Without this the others do not see you in their lists, and you do not tell them about a pull.", "teamShare"),
         { type = "dropdown", name = "My ultimate in the list", choices = { "Automatic", "Front bar", "Back bar" },

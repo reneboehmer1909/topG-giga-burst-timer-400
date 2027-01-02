@@ -7,7 +7,7 @@
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
 -- build is the AddOnVersion of the manifest: the number the group compares to tell who has a newer version.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.27.0", build = 2270,
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.28.0", build = 2280,
     url = "https://github.com/reneboehmer1909/topG-giga-burst-timer-400/releases/latest" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER

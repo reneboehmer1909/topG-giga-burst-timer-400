@@ -20,7 +20,7 @@ An Elder Scrolls Online addon for PvP groups: keep your buffs up, and make all b
 - **Combo bars:** a bar for every burst combo that is running. Bars of the same length land together, and a late member is marked with the difference.
 - **Group crowd control:** who is stunned, feared or otherwise out of control and who is immune, each with a bar that runs down. Immunity from a potion of immovability counts: a brewed one puts no visible buff on its drinker, so each member's own addon notices it and tells the group.
 - **Group potions:** one row for each member with a green flask, the name and the seconds until their next potion. Right after a potion the flask is empty and fills up again; full with "ready" means the next potion can be drunk. Each member's own addon tells when they drink.
-- **Synergy cooldowns:** a player can take the same synergy only once every 20 seconds. One row for you and for each member with the icons of the synergies that are on cooldown and the seconds left. Each member's own addon tells which synergy they took.
+- **Synergy cooldowns:** a player can take the same synergy only once every 20 seconds. One row for you and for each member with the icons of the synergies that are on cooldown and the seconds left. The icon is the one of the skill that gives the synergy (the talons, the orb, the nova ...), and once you have taken a synergy it is the icon the game itself showed for it. Each member's own addon tells which synergy they took.
 - **Group builds:** everyone's SuperStar build in SuperStar's own window (needs the addon SuperStar).
 
 **The enemies**
