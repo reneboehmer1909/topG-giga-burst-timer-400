@@ -137,6 +137,15 @@ function DK.QueuePart(via, values) queue[#queue + 1] = { via = via, values = val
 -- A part is with LibGroupBroadcast right now. It nearly fills a broadcast, so small messages wait for it.
 function DK.CrewBusy() return inFlight ~= nil end
 
+-- True while a part queued with DK.QueuePart has not left yet.
+function DK.PartWaiting(values)
+    if inFlight and inFlight.part.values == values then return true end
+    for _, part in ipairs(queue) do
+        if part.values == values then return true end
+    end
+    return false
+end
+
 ---------------------------------------------------------------------------
 -- The game's skill lines, for planning a player who is not in the group
 ---------------------------------------------------------------------------

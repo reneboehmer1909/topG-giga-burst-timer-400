@@ -9,6 +9,7 @@ local floor, max, min = math.floor, math.max, math.min
 -- NOTE: must be reserved on https://wiki.esoui.com/LibGroupBroadcast_IDs before a public release.
 local PROTOCOL_ID, PROTOCOL_NAME = 500, "DKPerfectBuild"
 local REQUEST, DATA = 0, 1
+local SETTINGS, ACK_PART = 2, 31        -- group presets ride on this protocol (Presets.lua)
 local FORMAT = 1
 local WORDS_PER_PART, MAX_PARTS = 6, 32     -- a part leaves room in the broadcast for another addon's small message
 local MAX_CHARS, MAX_SCRIBED = 700, 12
@@ -349,6 +350,8 @@ end
 ---------------------------------------------------------------------------
 function DK.OnBuildData(tag, data)
     if AreUnitsEqual(tag, "player") then return end
+    if data.kind == SETTINGS then DK.OnPresetData(tag, data) return end
+    if data.kind == REQUEST and data.part == ACK_PART and data.parts == ACK_PART then DK.OnPresetAck(tag, data) return end
     local name, now = GetUnitDisplayName(tag), Now()
     if data.kind == REQUEST then
         if data.to ~= 0 and data.to ~= DK.NameHash(Me()) then return end
@@ -426,6 +429,8 @@ function DK.InitBuilds(LGB, handler)
     p:OnData(DK.OnBuildData)
     assert(p:Finalize({ isRelevantInCombat = false, replaceQueuedMessages = false }), "build protocol not accepted")
     protocol = p
+    DK.buildProtocol = p
+    DK.InitPresets()
 end
 
 ZO_CreateStringId("SI_BINDING_NAME_DKP_GROUP_BUILDS", "Show group builds (needs SuperStar)")

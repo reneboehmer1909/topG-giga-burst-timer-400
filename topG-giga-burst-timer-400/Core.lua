@@ -7,7 +7,7 @@
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
 -- build is the AddOnVersion of the manifest: the number the group compares to tell who has a newer version.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.30.0", build = 2300,
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.31.0", build = 2310,
     url = "https://github.com/reneboehmer1909/topG-giga-burst-timer-400/releases/latest" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
@@ -119,6 +119,10 @@ DK.defaults = {
     beacon = true,
     crewAccept = true,    -- the burst leader may send me a setup
     crew = {},            -- as leader: @name -> planned setup
+    presets = {},         -- as leader: { id, name, values }: sets of this addon's settings for my members
+    presetFor = {},       -- @name -> id of the preset that player gets (-1 = none); presetAll: everyone else
+    presetAuto = true,    -- a member who joins gets their preset without a click
+    -- mine: { values, from, preset }: my own settings, kept while the leader's are in use
     teamShare = true,     -- the group sees my ultimate and my combo
     buildShare = true,    -- the group may load my SuperStar build
     ultShow = true,       -- list of everyone's ultimate
@@ -1439,6 +1443,8 @@ local function Slash(arg)
     elseif cmd == "solo" then DK.ToggleSolo()
     elseif cmd == "stack" then DK.ToggleStack()
     elseif cmd == "aim" then DK.ToggleAim()
+    elseif cmd == "presets" or cmd == "preset" then DK.ShowPresets()
+    elseif cmd == "mine" then DK.BackToMine()
     elseif cmd == "crew" and rest == "load" then DK.LoadCrew()
     elseif cmd == "crew" and rest == "share" then DK.ShareCrew()
     elseif cmd == "crew" and rest == "off" then DK.LeaveCrewPlan()
@@ -1446,6 +1452,7 @@ local function Slash(arg)
     else
         Msg("/topg opens the settings, /topg plan the combo planner (skills and timings). Also: /topg status, test, move, check (lists in the chat why a warning or a bar did not come), dump (saves every effect on you and your group for a bug report), update (opens the download page), solo (the lists also while you are alone), stack (leader: the stack ring on or off), aim (leader: the aim beam where you look on or off), reset (forget measured hit times)")
         Msg("Group: /topg lead (I am the burst leader), /topg crown (give the lead back), /topg call (burst 1), /topg call 2 (burst 2), /topg grouptest, /topg grouptest 2, /topg builds")
+        Msg("Group presets: /topg presets (leader: set up this addon for every member and send it), /topg mine (back to my own settings)")
         Msg("Crew plan: /topg plan (leader: plan everyone), /topg crew load, /topg crew add @name, /topg crew share, /topg crew off (back to my own setup), /topg bars (set up my bars as the leader planned)")
     end
 end
