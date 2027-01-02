@@ -173,7 +173,7 @@ function DK.ShowArea(area, ms, name, follow)
     local yaw = GetPlayerCameraHeading()
     if yaw > math.pi then yaw = yaw - 2 * math.pi end
     local y = py + LIFT
-    local c = DK.color.good
+    local c = DK.Tint("Area", "good")
 
     local f = Frame(now, name)
     for _, t in ipairs(f.lines) do t:SetHidden(true) end

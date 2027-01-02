@@ -22,7 +22,9 @@ local SAME_MS = 2000        -- reports this close together are the same pull
 local FORGET_MS = 45000     -- an enemy whose set was not seen for this long leaves the list
 local ROWS, ROW_H = 5, 22
 local NAME_W, BAR_W = 130, 80
-local GREEN, GOLD = DK.color.good, DK.color.warn
+local GREEN, GOLD = DK.Tint("Agony", "good"), DK.Tint("Agony", "warn")         -- the list of pull sets
+local BLOCK_GOLD = DK.Tint("Block", "warn")                                      -- the big BLOCK
+local NEG_GREEN, NEG_GOLD = DK.Tint("Negate", "good"), DK.Tint("Negate", "warn") -- IN NEGATE, OUT OF NEGATE
 
 -- Pulls, found when their effect lands: Rush of Agony, Dark Convergence, Fiery Grip, Unrelenting Grip,
 -- Chains of Devastation, Silver Leash, Teleport Strike, Lotus Fan, Ambush.
@@ -200,12 +202,12 @@ local function UpdateNegate(now, scan)
         else
             negOutUntil = now + 1500
             negText:SetText("OUT OF NEGATE")
-            negText:SetColor(GREEN[1], GREEN[2], GREEN[3], 1)
+            negText:SetColor(NEG_GREEN[1], NEG_GREEN[2], NEG_GREEN[3], 1)
         end
     end
     if negPreview and now > negPreview then negPreview = nil end
     if inNegate then
-        if (now % 300) < 170 then negText:SetColor(GOLD[1], GOLD[2], GOLD[3], 1) else negText:SetColor(1, 1, 1, 1) end
+        if (now % 300) < 170 then negText:SetColor(NEG_GOLD[1], NEG_GOLD[2], NEG_GOLD[3], 1) else negText:SetColor(1, 1, 1, 1) end
     elseif negOutUntil > 0 and now >= negOutUntil then
         negOutUntil = 0
         negText:SetText("")
@@ -238,7 +240,7 @@ local function Warn(now, what, name)
     warnedAt, warnUntil = now, now + WARN_MS
     blockText:SetText("BLOCK")
     blockSub:SetText(name and what .. " - " .. name or what)
-    blockSub:SetColor(GOLD[1], GOLD[2], GOLD[3], 1)
+    blockSub:SetColor(BLOCK_GOLD[1], BLOCK_GOLD[2], BLOCK_GOLD[3], 1)
     if DK.sv.sound then PlaySound(SOUNDS.DUEL_START) end
 end
 
@@ -290,7 +292,7 @@ local function Streaked(number, name, now, hitMe)
             warnUntil = now + WARN_MS
             blockText:SetText("")
             blockSub:SetText("KILL TARGET" .. (kills[number].name and " - " .. kills[number].name or ""))
-            blockSub:SetColor(GOLD[1], GOLD[2], GOLD[3], 1)
+            blockSub:SetColor(BLOCK_GOLD[1], BLOCK_GOLD[2], BLOCK_GOLD[3], 1)
         end
         MarkUnderCrosshair()
     end
@@ -366,7 +368,7 @@ function DK.BuildAgony()
     blockText:SetAnchor(TOP, blockWin, TOP, 0, 0)
     blockSub = DK.NewLabel(blockWin, 22, 700, 28)
     blockSub:SetAnchor(TOP, blockText, BOTTOM, 0, 0)
-    blockSub:SetColor(GOLD[1], GOLD[2], GOLD[3], 1)
+    blockSub:SetColor(BLOCK_GOLD[1], BLOCK_GOLD[2], BLOCK_GOLD[3], 1)
 
     local negWin = DK.NewWindow("Negate", 700, 64, "negateX", "negateY")
     DK.MoveLabel(negWin, "Negate warning")
@@ -487,7 +489,7 @@ function DK.AgonyPreview()
         warnUntil = now + 1500
         blockText:SetText("BLOCK")
         blockSub:SetText("Rush of Agony - Enemy One")
-        blockSub:SetColor(GOLD[1], GOLD[2], GOLD[3], 1)
+        blockSub:SetColor(BLOCK_GOLD[1], BLOCK_GOLD[2], BLOCK_GOLD[3], 1)
     end
     if DK.sv.negateWarn then negPreview = now + 2000 end
 end
@@ -499,7 +501,7 @@ function DK.UpdateAgony(now)
             warnUntil = 0
             blockText:SetText("")
             blockSub:SetText("")
-        elseif (now % 300) < 170 then blockText:SetColor(GOLD[1], GOLD[2], GOLD[3], 1)
+        elseif (now % 300) < 170 then blockText:SetColor(BLOCK_GOLD[1], BLOCK_GOLD[2], BLOCK_GOLD[3], 1)
         else blockText:SetColor(1, 1, 1, 1) end
     end
     local scan = now - drawnAt >= 100

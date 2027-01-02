@@ -14,9 +14,9 @@ local HP_H, LINE_H = 20, 3      -- height of the health bar and of each fine lin
 local LOW = 0.3                 -- below this part of the health the bar flashes
 local ROW_H = HP_H + 2 * LINE_H + 5
 local HEALTH, MAGICKA, STAMINA = COMBAT_MECHANIC_FLAGS_HEALTH, COMBAT_MECHANIC_FLAGS_MAGICKA, COMBAT_MECHANIC_FLAGS_STAMINA
-local GOLD, HEALTH_C = DK.color.warn, DK.color.health
+local GOLD, HEALTH_C = DK.Tint("Frames", "warn"), DK.color.health
 
-local STAMINA_C, MAGICKA_C = { 0.45, 0.85, 0.25 }, { 0.3, 0.6, 1 }      -- the colours the game uses for them
+local STAMINA_C, MAGICKA_C = DK.color.stamina, DK.color.magicka
 
 -- NOTE: must be reserved on https://wiki.esoui.com/LibGroupBroadcast_IDs before a public release.
 local PROTOCOL_ID, PROTOCOL_NAME = 507, "DKPerfectPools"
@@ -47,10 +47,9 @@ function DK.BuildFrames()
     local sv = DK.sv
     -- Next to the other lists at the left edge of the screen until it is moved by hand.
     if not sv.framesX then sv.framesX, sv.framesY = (sv.ultX or 0) + 264, (sv.potY or -214) end
-    local win = DK.NewWindow("Frames", W + 8, ROWS * ROW_H, "framesX", "framesY")
+    local win = DK.NewWindow("Frames", W + 8, ROWS * ROW_H, "framesX", "framesY", "framesSize")
     DK.MoveLabel(win, "Group frames")
     DK.ui.framesWin = win
-    win:SetScale((sv.framesSize or 100) / 100)
     for i = 1, ROWS do
         local row = WM:CreateControl(nil, win, CT_CONTROL)
         row:SetDimensions(W, ROW_H)
@@ -79,19 +78,27 @@ function DK.BuildFrames()
     DK.ui.frameRows = rows
 end
 
--- The game's own group frames, hidden for as long as the switch is on.
+-- The game's own group frames, hidden for as long as the slim ones take their place.
+-- With the slim frames switched off this addon does not touch the game's frames at all, so that
+-- the frames of another addon (which may hide or change the game's) work as if this one was not there.
+local hidByMe = false
 function DK.ApplyGameFrames()
     local frames = ZO_UnitFramesGroups
     if not frames then return end
-    -- Only while the slim frames are there to take their place.
-    local hide = DK.sv.gameFramesOff and DK.sv.framesShow
-    frames:SetHidden(hide and true or false)
-    if not hooked and ZO_PreHookHandler then
-        hooked = true
-        -- The game shows them again by itself, for example when the group changes.
-        ZO_PreHookHandler(frames, "OnEffectivelyShown", function(control)
-            if DK.sv.gameFramesOff and DK.sv.framesShow then control:SetHidden(true) end
-        end)
+    if DK.sv.gameFramesOff and DK.sv.framesShow then
+        hidByMe = true
+        frames:SetHidden(true)
+        if not hooked and ZO_PreHookHandler then
+            hooked = true
+            -- The game shows them again by itself, for example when the group changes.
+            ZO_PreHookHandler(frames, "OnEffectivelyShown", function(control)
+                if DK.sv.gameFramesOff and DK.sv.framesShow then control:SetHidden(true) end
+            end)
+        end
+    elseif hidByMe then
+        -- Only what this addon has hidden is shown again.
+        hidByMe = false
+        frames:SetHidden(false)
     end
 end
 
@@ -157,11 +164,6 @@ function DK.InitFrames(LGB, handler)
     EVENT_MANAGER:RegisterForEvent(DK.name .. "Frames", EVENT_GROUP_MEMBER_JOINED, function() sent.s = nil end)
 end
 
--- The size of the frames, in percent.
-function DK.SizeFrames()
-    if DK.ui.framesWin then DK.ui.framesWin:SetScale((DK.sv.framesSize or 100) / 100) end
-end
-
 local function Draw(now)
     local n = 0
     -- Low health flashes: bright and dark red take turns, a little over twice a second.
@@ -186,9 +188,9 @@ local function Draw(now)
             else Paint(r.hp, HEALTH_C, low and 1 or 0.8) end
         end
         Hide(r.stamina, state ~= nil or stamina == nil)
-        if not state and stamina then Size(r.stamina, max(1, W * max(0, min(1, stamina))), LINE_H) end
+        if not state and stamina then Size(r.stamina, max(1, W * max(0, min(1, stamina))), LINE_H) Paint(r.stamina, STAMINA_C, 0.95) end
         Hide(r.magicka, state ~= nil or magicka == nil)
-        if not state and magicka then Size(r.magicka, max(1, W * max(0, min(1, magicka))), LINE_H) end
+        if not state and magicka then Size(r.magicka, max(1, W * max(0, min(1, magicka))), LINE_H) Paint(r.magicka, MAGICKA_C, 0.95) end
         Alpha(r.row, far and 0.45 or 1)
         Hide(r.row, false)
     end

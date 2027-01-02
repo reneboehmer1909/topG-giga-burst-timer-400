@@ -135,7 +135,7 @@ function DK.BuildSettings()
         Check("Only in combat", nil, "combatOnly"),
         Check("Hide during my burst combo", "No buff warnings from the start of your combo until its last skill is pressed. After that they are back at once.", "comboQuiet"),
         Check("Play a sound", "A short sound when a warning pops up.", "sound"),
-        Slider("Warning icon size", nil, "iconSize", 60, 260, 10),
+        { type = "description", text = "The size of the icon and its colors are under Size and colors." },
     }
 
     local burstMenu = {
@@ -153,7 +153,7 @@ function DK.BuildSettings()
     } }
 
     -- As burst leader: the colors of the stack ring for everyone. The standard is not stored, so that
-    -- everyone keeps the colors of their own Colors menu.
+    -- everyone keeps their own colors (Size and colors).
     local function StackColor(name, key, group, tip)
         local base = DK.BaseColor(group)
         return Share(key, { type = "colorpicker", name = name, tooltip = tip, default = base,
@@ -179,7 +179,7 @@ function DK.BuildSettings()
     local function CallColor(n)
         local base = DK.BaseColor("good")
         return Share("callColor" .. n, { type = "colorpicker", name = "Burst " .. n .. ": color of the text", default = base,
-                 tooltip = "The color the text for burst " .. n .. " flashes in, for everyone in your group. Right-click for the standard color.",
+                 tooltip = "The color the text for burst " .. n .. " flashes in, for everyone in your group. To get the standard back: the button \"Standard look\" under Size and colors.",
                  getFunc = function()
                      local c = sv["callColor" .. n]
                      if c then return c[1], c[2], c[3] end
@@ -205,7 +205,8 @@ function DK.BuildSettings()
             getFunc = DK.LeaderChoice, setFunc = function(v) DK.SetLeader(v) end }, DK.LeaderChoices),
         Check("Beam over the leader", "A tall beam in the world on the burst leader's position, as in RdK Group Tool, and a small arrow above their head. "
             .. "It shows wherever you are in a group with a burst leader (the crown, or whoever took the lead). Not shown for yourself: "
-            .. "\"Test\" puts it over your own head for a moment so you can see it. Its color is under Colors.", "beacon"),
+            .. "\"Test\" puts it over your own head for a moment so you can see it. Its size and color are under Size and colors.", "beacon"),
+        Check("Arrow over the leader's head", "The small arrow above the burst leader's head that shows through walls. Off: only the beam.", "beaconArrow"),
         Check("Leader beam is seen through hills and walls", "On: the beam over the leader is always visible. Off: hills, walls and buildings hide it, as in RdK Group Tool.", "beaconThrough"),
         { type = "checkbox", name = "Stack ring around me for everyone", tooltip = "As burst leader: a ring on the ground around you that everyone in your group sees. "
             .. "It shows how close they have to stay to you, for heals and everything else that only reaches so far. "
@@ -213,9 +214,9 @@ function DK.BuildSettings()
           default = def.stackOn, getFunc = function() return sv.stackOn end, setFunc = function(v) if v ~= sv.stackOn then DK.ToggleStack() end end },
         Slider("Radius of the stack ring", "In metres. How close to you everyone should stay.", "stackRadius", 3, 20, 1),
         StackColor("Stack ring: color inside", "stackColorIn", "good", "The color of the stack ring for a player who is inside it, for everyone in your group. "
-            .. "Standard: each player's own color \"Good\" (green). Right-click for the standard."),
+            .. "Standard: each player's own color \"Good\" (green). Back to it: the button \"Standard look\" under Size and colors."),
         StackColor("Stack ring: color outside", "stackColorOut", "warn", "The color of the stack ring for a player who is too far away, for everyone in your group. "
-            .. "Standard: each player's own color \"Attention\" (gold). Right-click for the standard."),
+            .. "Standard: each player's own color \"Attention\" (gold). Back to it: the button \"Standard look\" under Size and colors."),
         Check("Show me the leader's stack ring", "The ring on the ground around the burst leader, if the leader has switched it on.", "stackSee"),
         Check("Join the leader's bursts", "The big ATTENTION - GROUP BURST and flashing keys when the leader calls.", "joinCalls"),
         { type = "description", text = "As leader you call a group burst with the call key only: set it under Controls > Keybindings > " .. DK.addon
@@ -246,23 +247,126 @@ function DK.BuildSettings()
           func = DK.FromMenu(function() DK.GroupTest() end) },
     }
 
-    local function Color(name, tip, group)
-        return Share("color." .. group, { type = "colorpicker", name = name, tooltip = tip, default = DK.BaseColor(group),
+    ---------------------------------------------------------------------
+    -- Size and colors: first the colors for everything, then one block for each thing on the screen
+    ---------------------------------------------------------------------
+    local function Color(name, tip, group, width)
+        return Share("color." .. group, { type = "colorpicker", name = name, tooltip = tip, default = DK.BaseColor(group), width = width,
                  getFunc = function() return DK.GetColor(group) end,
                  setFunc = function(r, g, b) DK.SetColor(group, r, g, b) end })
     end
-    local colorMenu = {
-        { type = "description", text = "The colors of everything the addon shows on your screen: the lists, the bars, the flashing keys and the big texts. "
-            .. "Chat messages and this menu keep their colors." },
+    -- The color of one thing alone. Until one is chosen it follows the color for everything.
+    local GROUP_NAME = { good = "Good", warn = "Attention", alarm = "Warning" }
+    local function Tint(thing, group, name)
+        local base = DK.BaseColor(group)
+        return Share("tint." .. thing .. "." .. group, { type = "colorpicker", name = name, width = "half", default = base,
+                 tooltip = "For this part alone. Until you choose a color here it has the color \"" .. GROUP_NAME[group] .. "\" from the top of this page.",
+                 getFunc = function() return DK.GetTint(thing, group) end,
+                 setFunc = function(r, g, b)
+                     if not (r and g and b) then return end
+                     -- The standard color is not stored: then it follows the color for everything again.
+                     if math.abs(r - base.r) < 0.01 and math.abs(g - base.g) < 0.01 and math.abs(b - base.b) < 0.01 then DK.SetTint(thing, group)
+                     else DK.SetTint(thing, group, r, g, b) end
+                 end },
+                 { unset = function() return not DK.HasTint(thing, group) end, reset = function() DK.SetTint(thing, group) end })
+    end
+    local sizeKeys = {}
+    local function Size(key, lo, hi, step, name, tip)
+        sizeKeys[#sizeKeys + 1] = key
+        return Share(key, { type = "slider", name = name or "Size (%)", tooltip = tip or "100 is the normal size.", min = lo or 50, max = hi or 200, step = step or 5,
+                 default = def[key], getFunc = function() return sv[key] end, setFunc = function(v) sv[key] = v DK.ApplySizes() end })
+    end
+    local function Part(title, text) return { type = "description", title = title, text = text } end
+    local lookMenu = {
+        { type = "description", text = "Every list, text and beam of the addon has its own size and its own colors here. "
+            .. "To see a change, close the menu and press \"Test\" or \"Move windows\". Chat messages and this menu keep their colors. "
+            .. "The aim beam and the stack ring are for the whole group: the burst leader sets them under Aim beam and Group burst." },
+        Part("Colors for everything", "These three are used everywhere. A part that has a color of its own further down keeps that one."),
         Color("Good", "Ready, on time, immune, \"press now\" and the group burst call. Standard: green.", "good"),
         Color("Attention", "Not ready, late, in crowd control, BLOCK and \"get ready\". Standard: gold.", "warn"),
         Color("Warning", "A buff that is running out, and a press that was far too early or too late. Standard: red and orange.", "alarm"),
-        Color("Leader beam", "The beam and the arrow over the burst leader. Standard: blue.", "beam"),
-        Color("Health", "The health bars of the slim group frames. Standard: red.", "health"),
-        { type = "button", name = "Standard colors", tooltip = "Sets all five back to their standard colors.", func = function()
-            DK.SetColor("good") DK.SetColor("warn") DK.SetColor("alarm") DK.SetColor("beam") DK.SetColor("health")
-            DK.RefreshSettings()
-        end },
+
+        Part("Buff warnings", "The big icon before a buff runs out."),
+        Size("iconSize", 60, 260, 10, "Icon size", "In pixels. Standard: 130."),
+        Tint("Warn", "alarm", "Frame of the icon"),
+
+        Part("Flashing keys", "Your skill buttons when it is time to press. They have the size of the game's buttons."),
+        Tint("Keys", "warn", "Get ready"), Tint("Keys", "good", "Press now"), Tint("Keys", "alarm", "Buff runs out"),
+
+        Part("Timing text", "The small text that shows how early or late each press was."),
+        Size("sizeBurst"),
+        Tint("Burst", "good", "On time"), Tint("Burst", "warn", "A little off"), Tint("Burst", "alarm", "Far off"),
+
+        Part("Group burst call", "The big text when the leader calls. A color the leader chose for the call comes first."),
+        Size("sizePopup"),
+        Tint("Popup", "good", "Text"),
+
+        Part("Block warning", "The big BLOCK."),
+        Size("sizeBlock"),
+        Tint("Block", "warn", "Text"),
+
+        Part("Negate warning", "IN NEGATE and OUT OF NEGATE."),
+        Size("sizeNegate"),
+        Tint("Negate", "warn", "In Negate"), Tint("Negate", "good", "Out of Negate"),
+
+        Part("Enemy pull sets", "The list that shows when an enemy can pull again."),
+        Size("sizeAgony"),
+        Tint("Agony", "good", "Cannot pull yet"), Tint("Agony", "warn", "Can pull"),
+
+        Part("Enemy stun list", "The list of the enemies your group has stunned."),
+        Size("sizeStun"),
+        Tint("Stun", "good", "Can be stunned"), Tint("Stun", "warn", "Immune"),
+
+        Part("Group frames", "The slim rows with name, health, stamina and magicka."),
+        Size("framesSize"),
+        Color("Health", "The health bars. Standard: red.", "health", "half"), Tint("Frames", "warn", "Leader's name"),
+        Color("Stamina", "The fine line for stamina. Standard: green.", "stamina", "half"),
+        Color("Magicka", "The fine line for magicka. Standard: blue.", "magicka", "half"),
+
+        Part("Group ultimates", "Everyone's ultimate and how full it is."),
+        Size("sizeUlts"),
+        Tint("Ults", "good", "Ready"), Tint("Ults", "warn", "Not ready"),
+
+        Part("Combo bars", "A bar for every burst combo that is running."),
+        Size("sizeBars"),
+        Tint("Bars", "good", "Lands with the group"), Tint("Bars", "warn", "Lands late"),
+
+        Part("Group potions", "The flasks that show when everyone's next potion is ready."),
+        Size("sizePots"),
+        Tint("Pots", "good", "Flask"),
+
+        Part("Group crowd control", "Who is stunned or feared and who is immune."),
+        Size("sizeCC"),
+        Tint("CC", "warn", "In crowd control"), Tint("CC", "good", "Immune"),
+
+        Part("Synergy cooldowns", "The synergies that are on cooldown."),
+        Size("sizeSynergy"),
+        Tint("Synergy", "warn", "Names and seconds"),
+
+        Part("Skill bars", "The bars for skills that hit some seconds after the press. Other skills are white."),
+        Size("sizeSkills"),
+        Tint("Skills", "warn", "Incinerate"), Tint("Skills", "good", "Soul of Flame"),
+
+        Part("Leader beam", "The beam and the arrow over the burst leader."),
+        Size("beaconSize", 50, 300, 10, "Size (%)", "How wide the beam is and how big the arrow. 100 is the normal size."),
+        Color("Color", "The beam and the arrow over the burst leader. Standard: blue.", "beam", "half"),
+
+        Part("Area frames", "The frame on the ground around the area of your skills. It is as large as the area itself."),
+        Tint("Area", "good", "Frame"),
+
+        { type = "button", name = "Standard look", isDangerous = true,
+          warning = "Every size and every color goes back to the standard, also the leader's colors for the stack ring and the call texts.",
+          tooltip = "Sets every size and color of this page back to the standard. Each part then follows the colors for everything again. "
+              .. "Also takes back the colors chosen for the stack ring and the call texts under Group burst.",
+          func = function()
+              for _, group in ipairs({ "good", "warn", "alarm", "beam", "health", "stamina", "magicka" }) do DK.SetColor(group) end
+              sv.tints = nil
+              DK.PaintTints()
+              for _, key in ipairs(sizeKeys) do sv[key] = def[key] end
+              sv.stackColorIn, sv.stackColorOut, sv.callColor1, sv.callColor2 = nil, nil, nil, nil
+              DK.ApplySizes()
+              DK.RefreshSettings()
+          end },
     }
 
     local enemyMenu = {
@@ -385,7 +489,7 @@ function DK.BuildSettings()
         local function Skill() return DK.AreaSkills()[i] end
         areaMenu[#areaMenu + 1] = Named(ownNames, { type = "checkbox", default = false, reference = "DKPerfectAreaRow" .. i,
             name = function() local s = Skill() return s and s.label or "-" end,
-            tooltip = "The frame has the color \"Good\" from the section Colors.",
+            tooltip = "The color of the frame is under Size and colors.",
             disabled = function() return Skill() == nil or (sv.areaAll and Skill().area ~= nil) end,
             getFunc = function() local s = Skill() return s ~= nil and (sv.area[s.name] == true or (sv.areaAll and s.area ~= nil)) end,
             setFunc = function(v) local s = Skill() if s then sv.area[s.name] = v and true or nil end end })
@@ -411,6 +515,7 @@ function DK.BuildSettings()
             .. "- Crowd control: who is stunned or feared and who is immune, with bars that run down\n"
             .. "- Potions: for every member a flask that shows when their next potion is ready\n"
             .. "- Synergies: which synergies are on cooldown, for you and every member\n"
+            .. "- Skill bars: when everyone's Incinerate, Soul of Flame and other delayed skills hit\n"
             .. "- Group builds: everyone's SuperStar build (/topg builds)" },
         { type = "description", text = "The enemies\n"
             .. "- Block warning: a big BLOCK when an enemy pulls or charges\n"
@@ -420,7 +525,7 @@ function DK.BuildSettings()
             .. "- Kill target: an enemy Sorcerer who streaks through you is named, told to the group and marked\n"
             .. "- Stun list: which enemies your group has stunned, and when they can be stunned again" },
         { type = "description", text = "Look and checks\n"
-            .. "- Colors: the colors of everything on screen, and of the leader beam\n"
+            .. "- Size and colors: every list, text and beam has its own size and its own colors\n"
             .. "- Move windows (/topg move), Test (/topg test), Check (/topg check), Status (/topg status)\n"
             .. "- Solo: the lists also while you are alone, with your own row (/topg solo)\n"
             .. "- Updates: a notice when a group member has a newer version, and the download page (/topg update)" },
@@ -429,7 +534,7 @@ function DK.BuildSettings()
     local teamMenu = {
         { type = "description", text = "Small lists for the whole group: everyone's ultimate, a bar for every burst combo that is running, "
             .. "everyone's potions and everyone's crowd control. The first two show the members who have this addon in version 2.5.0 or newer. "
-            .. "Drag them with \"Move windows\"." },
+            .. "Drag them with \"Move windows\". Their sizes and colors are under Size and colors." },
         Check("Show the lists while alone too", "The lists below normally only show in a group. With this they also show while you are alone, with your own row: "
             .. "group frames, ultimate, potion, crowd control and your combo bar. Also: /topg solo, or the key under Controls > Keybindings > " .. DK.addon .. ".", "soloShow"),
         Share("framesShow", { type = "checkbox", name = "Show the slim group frames", tooltip = "One row for each member: the name and the health, and under it two fine lines for stamina (green) and magicka (blue). "
@@ -438,10 +543,9 @@ function DK.BuildSettings()
             .. "a member with neither has no lines.", default = def.framesShow,
           getFunc = function() return sv.framesShow end, setFunc = function(v) sv.framesShow = v DK.ApplyGameFrames() end }),
         Share("gameFramesOff", { type = "checkbox", name = "Hide the game's group frames", tooltip = "The slim frames take the place of the group frames of the game itself. "
-            .. "Switch this off to get the game's own frames back as well. They also come back when the slim frames are switched off.", default = def.gameFramesOff,
+            .. "Switch this off to get the game's own frames back as well. With the slim frames switched off, this addon does not touch the game's frames at all, "
+            .. "so the group frames of another addon work as usual (after switching them off, type /reloadui once).", default = def.gameFramesOff,
           getFunc = function() return sv.gameFramesOff end, setFunc = function(v) sv.gameFramesOff = v DK.ApplyGameFrames() end }),
-        Share("framesSize", { type = "slider", name = "Size of the group frames", tooltip = "In percent. 100 is the normal size.", min = 70, max = 180, step = 5, default = def.framesSize,
-          getFunc = function() return sv.framesSize end, setFunc = function(v) sv.framesSize = v DK.SizeFrames() end }),
         Check("Show everyone's ultimate", "Each member's ultimate and how full it is. Green means ready.", "ultShow"),
         Check("Show a bar for every combo", "A bar appears when a member starts their burst combo and runs out at the moment their damage lands. "
             .. "The white line is the group's moment. Green lands with the group; gold with +0.4 lands 0.4 s after it, so that player can still adjust.", "barsShow"),
@@ -457,7 +561,15 @@ function DK.BuildSettings()
             .. "the icons of the synergies that are on cooldown, each with the seconds left. A synergy that is ready again is not shown. "
             .. "The icon is the one of the skill that gives the synergy (the talons, the orb ...). "
             .. "Members need version 2.20.0 or newer to be listed.", "synShow"),
-        Check("Share my ultimate, combo and crowd control", "Also your potion and synergy cooldowns, your stamina and your magicka. Without this the others do not see you in their lists, and you do not tell them about a pull.", "teamShare"),
+        Check("Show skill bars (Incinerate, Soul of Flame ...)", "A bar for every skill that hits some seconds after it is pressed, for you and for each member whose addon tells "
+            .. "(version 2.33.0 or newer). The bar appears when the skill is pressed and runs out at the moment it hits. "
+            .. "It does not depend on a burst call or a running combo: it is there whenever somebody uses such a skill, so you can place your own skills in between. "
+            .. "A full bar is 6 seconds, as in the combo bars: bars of the same length hit together.", "skillBars"),
+        Check("Skill bars: Incinerate", "Bars for Incinerate, also for a player who does not have it in their burst combo.", "skillInc"),
+        Check("Skill bars: Soul of Flame", "Bars for Soul of Flame, also for a player who does not have it in their burst combo.", "skillSof"),
+        Check("Skill bars: other skills with a delay", "Bars for every other skill of a player's burst combo that hits 2 seconds or more after it is pressed. "
+            .. "The time is the one that player's addon has measured for it.", "skillOther"),
+        Check("Share my ultimate, combo and crowd control", "Also your delayed skills, your potion and synergy cooldowns, your stamina and your magicka. Without this the others do not see you in their lists, and you do not tell them about a pull.", "teamShare"),
         Share("ultBar", { type = "dropdown", name = "My ultimate in the list", choices = { "Automatic", "Front bar", "Back bar" },
           tooltip = "Automatic: the ultimate of your setup, otherwise the one on your front bar.",
           choicesValues = { "auto", "front", "back" }, default = def.ultBar,
@@ -492,7 +604,7 @@ function DK.BuildSettings()
     end
     local presetSections = {}
     for _, s in ipairs({ { "Buff warnings", buffMenu }, { "Burst combo", burstMenu }, { "Group burst", groupMenu }, { "Group overview", teamMenu },
-                         { "Enemy warnings", enemyMenu }, { "Aim beam", aimMenu }, { "Area frames", areaMenu }, { "Colors", colorMenu } }) do
+                         { "Enemy warnings", enemyMenu }, { "Aim beam", aimMenu }, { "Area frames", areaMenu }, { "Size and colors", lookMenu } }) do
         local controls = {}
         local function Walk(list)
             for _, c in ipairs(list) do
@@ -655,7 +767,7 @@ function DK.BuildSettings()
         { type = "submenu", name = "Enemy warnings", controls = enemyMenu },
         { type = "submenu", name = "Aim beam", controls = aimMenu },
         { type = "submenu", name = "Area frames", controls = areaMenu },
-        { type = "submenu", name = "Colors", controls = colorMenu },
+        { type = "submenu", name = "Size and colors", controls = lookMenu },
         { type = "description", text = DK.UpdateText },
         { type = "button", name = "Open download page", tooltip = "Opens the newest version on GitHub in your browser (the game asks first). "
             .. "Also: /topg update. On that page is also update-addon.bat, which installs the newest version for you while the game is closed.",

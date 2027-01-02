@@ -17,7 +17,12 @@ local NAME_W, BAR_W, FILL_W = 120, 170, 60
 local SPAN = 6000           -- a full combo bar stands for this many ms
 local ON_TIME = 200         -- lands this close to the group: green
 
-local GREEN, GOLD, GREY = DK.color.good, DK.color.warn, { 0.55, 0.55, 0.55 }
+local GREY = { 0.55, 0.55, 0.55 }
+-- Each list has its own colours (DK.Tint): they follow the colours for everything until one is chosen.
+local ULT_GREEN, ULT_GOLD = DK.Tint("Ults", "good"), DK.Tint("Ults", "warn")
+local BAR_GREEN, BAR_GOLD = DK.Tint("Bars", "good"), DK.Tint("Bars", "warn")
+local POT_GREEN = DK.Tint("Pots", "good")
+local CC_GREEN, CC_GOLD = DK.Tint("CC", "good"), DK.Tint("CC", "warn")
 
 -- The buff "Unstoppable" of a potion of immovability: brewed, found or from the alliance war, crown store.
 -- The addon's own potion icon: a flask (the glass) and what is in it (the liquid). After a potion is
@@ -489,7 +494,7 @@ local function DrawPots(now)
         local r = potRows[n]
         -- The flask is green: full = the next potion is ready, filling up = on cooldown.
         -- An empty grey glass = this member's addon does not tell.
-        local c = cd and GREEN or GREY
+        local c = cd and POT_GREEN or GREY
         local full = not cd and 0 or cd <= 0 and 1 or max(0, 1 - cd / max(1, total or POTION_CD))
         Text(r.name, name)
         Color(r.name, c[1], c[2], c[3], 1)
@@ -753,14 +758,14 @@ local function DrawCC(now)
             c, text = GREY, off
         elseif kind then
             inCC = inCC + 1
-            c, text, part = GOLD, CC_NAME[kind] or "CC", 1
+            c, text, part = CC_GOLD, CC_NAME[kind] or "CC", 1
             if ccTo and not open then
                 text = string.format("%s %.1f", text, max(0, ccTo - now) / 1000)
                 part = (ccTo - now) / max(1, ccTo - ccFrom)
             end
         elseif immTo then
             immune = immune + 1
-            c, text, part = GREEN, string.format("immune %.1f", max(0, immTo - now) / 1000), (immTo - now) / max(1, immTo - immFrom)
+            c, text, part = CC_GREEN, string.format("immune %.1f", max(0, immTo - now) / 1000), (immTo - now) / max(1, immTo - immFrom)
         else
             free = free + 1
         end
@@ -805,7 +810,7 @@ local function DrawCC(now)
     for i = n + 1, ROWS do Hide(ccRows[i].row, true) end
     Hide(ccHead, n == 0)
     if n > 0 then
-        Text(ccHead, string.format("|c%s%d in CC|r    |c%s%d immune|r    |cD9D9D9%d not immune|r", DK.Hex(GOLD), inCC, DK.Hex(GREEN), immune, free))
+        Text(ccHead, string.format("|c%s%d in CC|r    |c%s%d immune|r    |cD9D9D9%d not immune|r", DK.Hex(CC_GOLD), inCC, DK.Hex(CC_GREEN), immune, free))
     end
 end
 
@@ -819,7 +824,7 @@ local function DrawUlts(now)
             r.id = id
             r.icon:SetTexture(GetAbilityIcon(id))
         end
-        local c = dead and GREY or pct >= 100 and GREEN or GOLD
+        local c = dead and GREY or pct >= 100 and ULT_GREEN or ULT_GOLD
         Text(r.name, name)
         Color(r.name, c[1], c[2], c[3], 1)
         Text(r.pct, DK.Percent(pct))
@@ -864,7 +869,7 @@ local function AddBar(n, name, lands, now, ref, text)
     local left = lands - now
     local off = ref and lands - ref or 0
     local onTime = abs(off) <= ON_TIME
-    local c = onTime and GREEN or GOLD
+    local c = onTime and BAR_GREEN or BAR_GOLD
     Text(r.name, name)
     Size(r.fill, max(1, BAR_W * min(1, max(0, left) / SPAN)), BAR_H - 8)
     Paint(r.fill, c, 0.85)

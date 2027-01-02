@@ -17,7 +17,7 @@ local FORGET_MS = 20000     -- stunnable again for this long: off the list
 local WORDS = 7             -- enemies in one message: it always fits into one broadcast
 local ROWS, ROW_H = 8, 22
 local NAME_W, BAR_W = 130, 80
-local GREEN, GOLD = DK.color.good, DK.color.warn
+local GREEN, GOLD = DK.Tint("Stun", "good"), DK.Tint("Stun", "warn")
 local CC_RESULT = {
     [ACTION_RESULT_STUNNED] = true, [ACTION_RESULT_FEARED] = true, [ACTION_RESULT_DISORIENTED] = true,
     [ACTION_RESULT_KNOCKBACK] = true, [ACTION_RESULT_LEVITATED] = true, [ACTION_RESULT_CHARMED] = true,

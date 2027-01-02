@@ -226,7 +226,7 @@ function DK.CallStyle(line, from)
         text, color = DK.CleanCallText(DK.sv["callText" .. line]), DK.sv["callColor" .. line]
     end
     if not text or text == "" then text = line == 2 and DK.CALL2 or DK.CALL end
-    return text, color or DK.color.pop
+    return text, color or DK.Tint("Popup", "pop")
 end
 
 local function MyStyle(line)
@@ -486,8 +486,9 @@ local function UpdateBeacon(now)
         _, x, y, z = GetUnitRawWorldPosition(tag)
         if x == 0 and z == 0 then show = false end
     end
+    local pointer = show and DK.sv.beaconArrow
     DK.Show3D(beam, show)
-    DK.Show3D(arrow, show)
+    DK.Show3D(arrow, pointer)
     if not show then return end
 
     local c = DK.color.beam
@@ -497,13 +498,15 @@ local function UpdateBeacon(now)
     -- behind them like RdK's. Hidden by the ground it has half of itself under it, like RdK's; seen
     -- through everything it stands on the leader's feet, so that it does not show below the floor.
     local through = DK.sv.beaconThrough and true or false
-    DK.Look3D(beam, BEAM_W, BEAM_H, c[1], c[2], c[3], 0.75, not through)
+    local scale = (DK.sv.beaconSize or 100) / 100
+    DK.Look3D(beam, BEAM_W * scale, BEAM_H, c[1], c[2], c[3], 0.75, not through)
     local bx, by, bz = WorldPositionToGuiRender3DPosition(x, y, z)
     DK.Place3D(beam, bx, by + (through and BEAM_H / 2 or 0), bz, 0, heading)
+    if not pointer then return end
     -- The arrow grows with distance so it stays readable across a battlefield, and bobs a little.
     local _, px, _, pz = GetUnitRawWorldPosition("player")
     local meters = math.sqrt((x - px) ^ 2 + (z - pz) ^ 2) / 100
-    local size = max(1.6, meters * 0.06)
+    local size = max(1.6, meters * 0.06) * scale
     local tip = HEAD_CM + 15 * math.sin(now / 200)
     DK.Look3D(arrow, size, size, c[1], c[2], c[3], 1)
     local ax, ay, az = WorldPositionToGuiRender3DPosition(x, y + tip + size * 50, z)
@@ -552,6 +555,7 @@ function DK.UpdateGroup(now)
     DK.UpdateArea(now)
     DK.UpdateAim(now)
     DK.UpdateSynergy(now)
+    DK.UpdateSkills(now)
     UpdateBeacon(now)
     inFrame = false
 end
@@ -563,7 +567,7 @@ function DK.InitGroup()
         local ok, result, handler = pcall(function()
             local handler = LGB:RegisterHandler(DK.name)
             handler:SetDisplayName(DK.addon)
-            handler:SetDescription("Shares the moment the group burst should land and the look of the call, everyone's ultimate, crowd control, potion and synergy cooldowns, stamina and magicka, pulls by enemy sets, kill targets, stunned enemies, the leader's stack ring and aim beam, the leader's presets of this addon's settings and, on request, SuperStar builds.")
+            handler:SetDescription("Shares the moment the group burst should land and the look of the call, everyone's ultimate, crowd control, potion and synergy cooldowns, skills that hit with a delay, stamina and magicka, pulls by enemy sets, kill targets, stunned enemies, the leader's stack ring and aim beam, the leader's presets of this addon's settings and, on request, SuperStar builds.")
             local p = handler:DeclareProtocol(PROTOCOL_ID, PROTOCOL_NAME)
             p:AddField(LGB.CreateNumericField("kind", { minValue = 0, maxValue = 3 }))
             p:AddField(LGB.CreateNumericField("id", { minValue = 0, maxValue = 7 }))
@@ -590,6 +594,8 @@ function DK.InitGroup()
             if not areaOk then protocolError = tostring(areaError) end
             local synergyOk, synergyError = pcall(DK.InitSynergy, LGB, handler)
             if not synergyOk then protocolError = tostring(synergyError) end
+            local skillsOk, skillsError = pcall(DK.InitSkills, LGB, handler)
+            if not skillsOk then protocolError = tostring(skillsError) end
             local styleOk, styleError = pcall(InitStyle, LGB, handler)
             if not styleOk then protocolError = tostring(styleError) end
             local aimOk, aimError = pcall(DK.InitAim, LGB, handler)

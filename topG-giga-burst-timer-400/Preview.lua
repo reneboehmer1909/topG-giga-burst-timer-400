@@ -9,7 +9,12 @@ local WARN_ON, WARN_OFF = 300, 1900     -- a buff is about to run out / it was p
 local CALL, IMPACT = 2300, 8300         -- the leader calls / everything lands
 local SPAN = 6000                       -- a full combo bar stands for this many ms
 local NAME_W, BAR_W = 60, 170
-local RED, YELLOW, GREEN, GOLD = DK.color.alarm, DK.color.ready, DK.color.now, DK.color.warn
+-- The same colours as the real thing (DK.Tint): the keys, the warning icon, the lists.
+local RED, YELLOW, GREEN = DK.Tint("Keys", "alarm"), DK.Tint("Keys", "ready"), DK.Tint("Keys", "now")
+local ICON_RED, POP = DK.Tint("Warn", "alarm"), DK.Tint("Popup", "pop")
+local ULT_GREEN, ULT_GOLD = DK.Tint("Ults", "good"), DK.Tint("Ults", "warn")
+local BAR_GREEN, BAR_GOLD = DK.Tint("Bars", "good"), DK.Tint("Bars", "warn")
+local TEXT_GOOD, TEXT_NEAR, TEXT_FAR = DK.Tint("Burst", "good"), DK.Tint("Burst", "ready"), DK.Tint("Burst", "late")
 local MISSING = "/esoui/art/icons/icon_missing.dds"
 local DELTAS = { 12, -40, 90, 5 }       -- sample "how early or late was my press", ms
 
@@ -221,12 +226,12 @@ end
 
 local function Hex(delta)
     local a = math.abs(delta)
-    return DK.Hex(a <= 75 and DK.color.good or a <= 200 and DK.color.ready or DK.color.late)
+    return DK.Hex(a <= 75 and TEXT_GOOD or a <= 200 and TEXT_NEAR or TEXT_FAR)
 end
 
 local function DrawUlt(i, name, pct)
     local u = p.ults[i]
-    local c = pct >= 100 and GREEN or GOLD
+    local c = pct >= 100 and ULT_GREEN or ULT_GOLD
     u.name:SetText(name)
     u.name:SetColor(c[1], c[2], c[3], 1)
     u.pct:SetText(pct .. "%")
@@ -242,7 +247,7 @@ local function DrawBar(i, t, name, lands)
     b.fill:SetHidden(not show)
     if not show then b.text:SetText("") return end
     local left, off = lands - t, lands - IMPACT
-    local c = off == 0 and GREEN or GOLD
+    local c = off == 0 and BAR_GREEN or BAR_GOLD
     b.fill:SetDimensions(max(1, BAR_W * min(1, max(0, left) / SPAN)), 8)
     Paint(b.fill, c, 0.85)
     b.text:SetText(left <= 0 and "hit" or string.format(off == 0 and "%.1f" or "%.1f  %+.1f", left / 1000, off / 1000))
@@ -271,7 +276,7 @@ function DK.PreviewTick(t, flashOn)
         local age = t - WARN_ON
         local scale = age < 180 and (1.7 - 0.7 * age / 180) or (1 + 0.06 * math.sin(age / 70))
         p.warn:SetDimensions(46 * scale, 46 * scale)
-        if flashOn then p.warnBorder:SetEdgeColor(RED[1], RED[2], RED[3], 1) else p.warnBorder:SetEdgeColor(1, 1, 1, 1) end
+        if flashOn then p.warnBorder:SetEdgeColor(ICON_RED[1], ICON_RED[2], ICON_RED[3], 1) else p.warnBorder:SetEdgeColor(1, 1, 1, 1) end
         Flash(scene.buffButton, RED, flashOn)
     end
 
@@ -280,7 +285,7 @@ function DK.PreviewTick(t, flashOn)
     p.pop:SetText(called and DK.CALL or "")
     p.popSub:SetText(called and "Leader" or "")
     if called then
-        if (t % 300) < 170 then p.pop:SetColor(DK.color.pop[1], DK.color.pop[2], DK.color.pop[3], 1) else p.pop:SetColor(1, 1, 1, 1) end
+        if (t % 300) < 170 then p.pop:SetColor(POP[1], POP[2], POP[3], 1) else p.pop:SetColor(1, 1, 1, 1) end
     end
 
     -- 3. My keys, one after the other, and how well each press was timed

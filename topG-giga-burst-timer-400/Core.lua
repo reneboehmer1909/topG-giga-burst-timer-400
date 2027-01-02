@@ -7,7 +7,7 @@
 
 -- `name` is internal (control and event names); `addon` must match the folder and manifest.
 -- build is the AddOnVersion of the manifest: the number the group compares to tell who has a newer version.
-DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.32.0", build = 2320,
+DKPerfect = { name = "DKPerfect", addon = "topG-giga-burst-timer-400", version = "2.33.0", build = 2330,
     url = "https://github.com/reneboehmer1909/topG-giga-burst-timer-400/releases/latest" }
 local DK = DKPerfect
 local EM, WM = EVENT_MANAGER, WINDOW_MANAGER
@@ -21,11 +21,67 @@ DK.color = {
     alarm = { 1, 0.1, 0.05 }, late = { 1, 0.6, 0 },                        -- a buff is running out, far too early or late
     beam = { 0, 0.5, 1 },           -- the beam and the arrow over the leader
     health = { 0.9, 0.1, 0.1 },     -- the health bars of the group frames
+    stamina = { 0.45, 0.85, 0.25 }, magicka = { 0.3, 0.6, 1 },     -- and their two fine lines: the colours the game uses
 }
 local COLOR_GROUPS = { good = { "good", "now", "pop" }, warn = { "warn", "ready" }, alarm = { "alarm", "late" }, beam = { "beam" },
-    health = { "health" } }
-local COLOR_BASE = {}
+    health = { "health" }, stamina = { "stamina" }, magicka = { "magicka" } }
+local COLOR_BASE, GROUP_OF = {}, {}
 for key, c in pairs(DK.color) do COLOR_BASE[key] = { c[1], c[2], c[3] } end
+for group, keys in pairs(COLOR_GROUPS) do for _, key in ipairs(keys) do GROUP_OF[key] = group end end
+
+-- Every thing on screen (a list, a big text, the flashing keys) has its own copy of the colours it
+-- uses. A copy follows the colour for everything (above) until the player chooses one for that thing
+-- alone: sv.tints[thing][group]. The copies stay the same tables, like DK.color.
+local tints = {}
+local function OwnTint(thing, group)
+    local s = DK.sv and DK.sv.tints and DK.sv.tints[thing]
+    local c = s and s[group]
+    if type(c) == "table" and type(c[1]) == "number" and type(c[2]) == "number" and type(c[3]) == "number" then return c end
+end
+-- thing: "Ults", "Popup" ... (the name of its window); key: a key of DK.color.
+function DK.Tint(thing, key)
+    local t = tints[thing]
+    if not t then t = {} tints[thing] = t end
+    local c = t[key]
+    if not c then
+        local from = OwnTint(thing, GROUP_OF[key]) or DK.color[key]
+        c = { from[1], from[2], from[3] }
+        t[key] = c
+    end
+    return c
+end
+-- Brings the copies of one group (or of all) up to date.
+local function PaintTints(group)
+    for thing, t in pairs(tints) do
+        for key, c in pairs(t) do
+            if group == nil or GROUP_OF[key] == group then
+                local from = OwnTint(thing, GROUP_OF[key]) or DK.color[key]
+                c[1], c[2], c[3] = from[1], from[2], from[3]
+            end
+        end
+    end
+end
+DK.PaintTints = PaintTints
+function DK.HasTint(thing, group) return OwnTint(thing, group) ~= nil end
+function DK.GetTint(thing, group)
+    local c = OwnTint(thing, group) or DK.color[group]
+    return c[1], c[2], c[3]
+end
+-- Without r this thing follows the colour for everything again.
+function DK.SetTint(thing, group, r, g, b)
+    local sv = DK.sv
+    local s = sv.tints and sv.tints[thing]
+    if r then
+        sv.tints = sv.tints or {}
+        if not s then s = {} sv.tints[thing] = s end
+        s[group] = { r, g, b }
+    elseif s then
+        s[group] = nil
+        if next(s) == nil then sv.tints[thing] = nil end
+        if next(sv.tints) == nil then sv.tints = nil end
+    end
+    PaintTints(group)
+end
 
 -- 2140 -> "2.14.0"
 function DK.VersionText(build) return string.format("%d.%d.%d", floor(build / 1000), floor(build % 1000 / 10), build % 10) end
@@ -178,7 +234,7 @@ function DK.Hex(c) return string.format("%02X%02X%02X", floor(c[1] * 255 + 0.5),
 function DK.GetColor(group) local c = DK.color[group] return c[1], c[2], c[3] end
 function DK.BaseColor(group) local c = COLOR_BASE[group] return { r = c[1], g = c[2], b = c[3], a = 1 } end
 
--- group: "good", "warn" or "alarm". Without r the colours of that group go back to the standard ones.
+-- group: "good", "warn", "alarm", "beam", "health", "stamina" or "magicka". Without r the colours of that group go back to the standard ones.
 function DK.SetColor(group, r, g, b)
     for _, key in ipairs(COLOR_GROUPS[group]) do
         local c, base = DK.color[key], COLOR_BASE[key]
@@ -188,6 +244,7 @@ function DK.SetColor(group, r, g, b)
         DK.sv.colors = DK.sv.colors or {}
         DK.sv.colors[group] = r and { r, g, b } or nil
     end
+    PaintTints(group)
 end
 
 local FIRST_SLOT, LAST_SLOT = 3, 8
@@ -222,6 +279,8 @@ DK.defaults = {
     leadIn = 2500,        -- call key: time to get ready before the longest combo of the group has to start
     -- leadIn2: the same for the second call key; until it is set it is what leadIn is (DK.LeadIn)
     beacon = true,
+    beaconArrow = true,   -- the small arrow over the leader's head
+    beaconSize = 100,     -- width of the beam and size of the arrow in percent
     crewAccept = true,    -- the burst leader may send me a setup
     crew = {},            -- as leader: @name -> planned setup
     presets = {},         -- as leader: { id, name, values }: sets of this addon's settings for my members
@@ -237,6 +296,10 @@ DK.defaults = {
     framesShow = true,    -- the slim group frames: name, health, stamina and magicka
     gameFramesOff = true, -- the slim frames take the place of the game's own group frames
     framesSize = 100,     -- size of the slim frames in percent
+    -- size of every other window in percent (the buff warnings have iconSize)
+    sizeBurst = 100, sizePopup = 100, sizeBlock = 100, sizeNegate = 100, sizeAgony = 100, sizeStun = 100,
+    sizeUlts = 100, sizeBars = 100, sizePots = 100, sizeCC = 100, sizeSynergy = 100, sizeSkills = 100,
+    -- tints: { thing = { group = { r, g, b } } }: colours chosen for one thing alone (DK.Tint)
     ccList = true,        -- everyone's crowd control and immunity
     agonyWarn = true,     -- big BLOCK when an enemy's Rush of Agony pulls
     agonyShow = true,     -- when each enemy's Rush of Agony can pull again
@@ -254,6 +317,9 @@ DK.defaults = {
     -- stackColorIn, stackColorOut: { r, g, b } as burst leader, for everyone; nil = the viewer's own colors
     beaconThrough = true, -- the beam over the leader is seen through hills and walls
     synShow = true,       -- the synergies that are on cooldown, for me and the group
+    skillBars = true,     -- a bar for every skill with a delay (Incinerate, Soul of Flame ...), for me and the group
+    skillInc = true, skillSof = true, skillOther = true,     -- which skills get one
+    skillsX = -420, skillsY = 300,
     aimOn = true,         -- as burst leader: a beam where I look when I call a burst, for the whole group
     aimBefore = 0,        -- it appears this many seconds before the hit; 0 = with the call
     aimAfter = 2,         -- and stays this many seconds after the hit
@@ -504,11 +570,26 @@ local function AddToHud(control)
     HUD_UI_SCENE:AddFragment(fragment)
 end
 
-local function NewWindow(suffix, w, h, xKey, yKey)
+-- The size of a window in percent is a setting of its own: "size" and the window's name, unless
+-- another key is given. A window without such a setting keeps its size.
+local function Scale(key)
+    local v = DK.sv[key]
+    if type(v) == "number" and v >= 20 and v <= 400 then return v / 100 end
+    return 1
+end
+-- A window that has grown wider than the screen must not be kept inside it: the game would push it
+-- out of its place.
+local function Resize(t)
+    t.scaled = Scale(t.sizeKey)
+    t:SetScale(t.scaled)
+    t:SetClampedToScreen(t.wide * t.scaled <= GuiRoot:GetWidth())
+end
+local function NewWindow(suffix, w, h, xKey, yKey, sizeKey)
     local t = WM:CreateTopLevelWindow(DK.name .. suffix)
     t:SetDimensions(w, h)
+    t.sizeKey, t.wide = sizeKey or "size" .. suffix, w
     t:SetAnchor(CENTER, GuiRoot, CENTER, DK.sv[xKey], DK.sv[yKey])
-    t:SetClampedToScreen(true)
+    Resize(t)
     t:SetMouseEnabled(false)
     t:SetDrawTier(DT_HIGH)
     t:SetHandler("OnMoveStop", function(self)
@@ -530,6 +611,12 @@ local function NewWindow(suffix, w, h, xKey, yKey)
     return t
 end
 DK.NewWindow = NewWindow
+-- After a size was changed in the settings.
+function DK.ApplySizes()
+    for _, t in ipairs(ui.windows) do
+        if t.scaled ~= Scale(t.sizeKey) then Resize(t) end
+    end
+end
 
 -- Shown while the windows can be dragged. Not part of the HUD, so it is never hidden by a menu.
 local function BuildMoveBar()
@@ -639,7 +726,7 @@ end
 local popup
 -- countTo: a moment the second line counts down to, in tenths of a second.
 function DK.Popup(text, sub, untilMs, color, countTo)
-    popup = { ends = untilMs, color = color or DK.color.pop, sub = sub or "", countTo = countTo }
+    popup = { ends = untilMs, color = color or DK.Tint("Popup", "pop"), sub = sub or "", countTo = countTo }
     ui.pop:SetText(text)
     ui.popSub:SetText(countTo and string.format("%s%.1f s", popup.sub, max(0, countTo - Now()) / 1000) or popup.sub)
 end
@@ -687,9 +774,11 @@ local function GlowFor(control)
     return g
 end
 
-local COLOR_WARN  = DK.color.alarm     -- buff running out: red
-local COLOR_BURST = DK.color.ready     -- burst, get ready: yellow
-local COLOR_NOW   = DK.color.now       -- burst, press now: green
+local COLOR_WARN  = DK.Tint("Keys", "alarm")    -- the key of a buff that is running out: red
+local COLOR_BURST = DK.Tint("Keys", "ready")    -- burst, get ready: yellow
+local COLOR_NOW   = DK.Tint("Keys", "now")      -- burst, press now: green
+local COLOR_ICON  = DK.Tint("Warn", "alarm")    -- the frame of a buff warning icon
+local TEXT_GOOD, TEXT_NEAR, TEXT_FAR, TEXT_HEAD = DK.Tint("Burst", "good"), DK.Tint("Burst", "ready"), DK.Tint("Burst", "late"), DK.Tint("Burst", "warn")
 
 local wanted = {}  -- control -> the colour its glow has in this frame
 
@@ -944,7 +1033,7 @@ local function UpdateUptime(now, flashOn)
             c.key:SetText(KeyText(where))
         end
         local r, g, b = 1, 1, 1
-        if flashOn then r, g, b = COLOR_WARN[1], COLOR_WARN[2], COLOR_WARN[3] end
+        if flashOn then r, g, b = COLOR_ICON[1], COLOR_ICON[2], COLOR_ICON[3] end
         if c.edgeR ~= r or c.edgeG ~= g or c.edgeB ~= b then
             c.edgeR, c.edgeG, c.edgeB = r, g, b
             c.border:SetEdgeColor(r, g, b, 1)
@@ -1066,8 +1155,8 @@ local textUntil = 0
 
 local function ColorFor(delta)
     local a = abs(delta)
-    if a <= 75 then return DK.Hex(DK.color.good) elseif a <= 200 then return DK.Hex(DK.color.ready) end
-    return DK.Hex(DK.color.late)
+    if a <= 75 then return DK.Hex(TEXT_GOOD) elseif a <= 200 then return DK.Hex(TEXT_NEAR) end
+    return DK.Hex(TEXT_FAR)
 end
 
 local function Signed(ms)
@@ -1228,7 +1317,7 @@ end
 
 local function StartCombo(plan, castAt)
     NewCombo(castAt + plan.impact, plan, false)
-    ui.big:SetText("|c" .. DK.Hex(DK.color.warn) .. "BURST|r")
+    ui.big:SetText("|c" .. DK.Hex(TEXT_HEAD) .. "BURST|r")
     textUntil = castAt + DK.sv.textMs
     StepCast(plan.first, castAt)
 end
@@ -1354,6 +1443,15 @@ local function OnSlotUsed(_, slot)
     for i, b in ipairs(setup.buffs) do
         if Matches(clean, b.name) then OnBuffCast(i, clean, slot, cat, castAt) end
     end
+    -- The skill bars: every burst skill of mine that hits some seconds after the press.
+    local delay
+    for _, s in ipairs(setup.steps) do
+        if not delay and Matches(clean, s.name) then
+            local d = DK.HitDelay(s)
+            if d >= 2000 then delay = d end
+        end
+    end
+    DK.OnSkillCast(clean, SlotAbilityId(slot, cat), castAt, delay)
     if not DK.sv.burst then return end
     for i, s in ipairs(setup.steps) do
         -- Only skills whose hit time matters for the timing.
@@ -1432,9 +1530,10 @@ function DK.SetMoving(on)
     combo, popup, textUntil = nil, nil, 0
     ClearText()
     ui.pop:SetText(on and DK.CALL or "")
-    ui.pop:SetColor(DK.color.pop[1], DK.color.pop[2], DK.color.pop[3], 1)
+    local pop = DK.Tint("Popup", "pop")
+    ui.pop:SetColor(pop[1], pop[2], pop[3], 1)
     ui.popSub:SetText("")
-    if on then ui.big:SetText("|c" .. DK.Hex(DK.color.good) .. "+12 ms|r") end
+    if on then ui.big:SetText("|c" .. DK.Hex(TEXT_GOOD) .. "+12 ms|r") end
     -- Back to the normal camera, if the mouse pointer was only there for dragging.
     local scenes = SCENE_MANAGER
     if not on and DK.gaveCursor and scenes and scenes.IsShowing and scenes:IsShowing("hudui") then scenes:SetInUIMode(false) end
@@ -1469,6 +1568,7 @@ function DK.Test()
     DK.AreaPreview()
     DK.AimPreview()
     DK.SynergyPreview()
+    DK.SkillsPreview()
     if plan or next(loc) then Msg("Test: buff warnings for 4 s and a practice burst. Press each skill when its key flashes green.")
     else Msg("|cFF9900Nothing to test yet:|r none of the skills in your setup are on your bars. Type /topg plan to choose them.") end
 end
@@ -1778,6 +1878,7 @@ local function OnLoaded(_, addon)
     for group, c in pairs(DK.sv.colors or {}) do
         if COLOR_GROUPS[group] and type(c) == "table" and c[1] and c[2] and c[3] then DK.SetColor(group, c[1], c[2], c[3]) end
     end
+    PaintTints()
     if not DK.sv.setups then
         DK.sv.fresh = DK.sv.names == nil        -- not an update from version 1
         DK.sv.setups = { FirstSetup(DK.sv) }
@@ -1791,6 +1892,7 @@ local function OnLoaded(_, addon)
     DK.BuildArea()
     DK.BuildAim()
     DK.BuildSynergy()
+    DK.BuildSkills()
     DK.InitGroup()
     if DK.BuildSettings then DK.BuildSettings() end
 

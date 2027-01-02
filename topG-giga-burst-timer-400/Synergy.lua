@@ -16,7 +16,7 @@ local COOLDOWN = 20000
 local ROWS, ROW_H = 12, 28
 local NAME_W, CELL_W, CELLS = 96, 54, 5
 local ICONS = "/esoui/art/icons/"
-local GREEN, GOLD = DK.color.good, DK.color.warn
+local GOLD = DK.Tint("Synergy", "warn")
 
 -- The place of a synergy in this list is what the group is told: only ever add at the end.
 local SYNERGIES = {
